@@ -1,0 +1,11 @@
+backend/config.json
+backend/data/
+*.sqlite
+*.sqlite-*
+*.enc
+*.key
+.env
+.env.*
+__pycache__/
+*.pyc
+.git/

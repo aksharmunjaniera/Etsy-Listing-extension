@@ -1,0 +1,39 @@
+import {spawn} from "node:child_process";import {mkdtemp,rm} from "node:fs/promises";import path from "node:path";import {tmpdir} from "node:os";
+const ext=path.resolve("work/ERA-SidePanel-v073/extension"),profile=await mkdtemp(path.join(tmpdir(),"era-smoke-"));
+const exe="C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
+const proc=spawn(exe,["--headless=new","--disable-gpu","--no-first-run","--disable-background-networking","--disable-sync","--remote-debugging-port=9347","--user-data-dir="+profile,"--disable-extensions-except="+ext,"--load-extension="+ext,"about:blank"],{windowsHide:true,stdio:"ignore"});
+const sleep=n=>new Promise(r=>setTimeout(r,n));
+let socket;
+try{
+ let version;for(let i=0;i<30;i++){try{version=await (await fetch("http://127.0.0.1:9347/json/version")).json();break}catch{}await sleep(250)}
+ if(!version)throw Error("Isolated browser debugging not available");
+ socket=new WebSocket(version.webSocketDebuggerUrl);await new Promise((r,j)=>{socket.onopen=r;socket.onerror=j});
+ let seq=0,pending=new Map();
+ socket.onmessage=e=>{const m=JSON.parse(e.data);if(pending.has(m.id)){let [r,j]=pending.get(m.id);pending.delete(m.id);m.error?j(Error(JSON.stringify(m.error))):r(m.result)}};
+ function cdp(method,params={},sessionId){return new Promise((r,j)=>{let id=++seq;pending.set(id,[r,j]);socket.send(JSON.stringify({id,method,params,...(sessionId?{sessionId}:{})}));setTimeout(()=>{if(pending.delete(id))j(Error(method+" timed out"))},5000).unref()})}
+ let extId;for(let i=0;i<16;i++){let t=await cdp("Target.getTargets");console.log("Targets",t.targetInfos.map(x=>[x.type,x.title,x.url]));let target=t.targetInfos.find(x=>x.url.startsWith("chrome-extension://")&&x.url.endsWith("/background.js")&& !x.url.includes("admccjkmockfdflocgggjfgdacdodkdf"));if(target){extId=new URL(target.url).host;break}await sleep(250)}
+ if(!extId)throw Error("Extension service worker not found in isolated browser");
+ const {targetId}=await cdp("Target.createTarget",{url:"chrome-extension://"+extId+"/index.html"});
+ const {sessionId}=await cdp("Target.attachToTarget",{targetId,flatten:true});await cdp("Page.navigate",{url:"chrome-extension://"+extId+"/index.html"},sessionId);await sleep(2500);
+ async function evaljs(expression){let result=await cdp("Runtime.evaluate",{expression,awaitPromise:true,returnByValue:true},sessionId);if(result.exceptionDetails)throw Error(JSON.stringify(result.exceptionDetails));return result.result.value}
+ console.log("Extension ID:",extId);let ready=await evaljs("location.href + ' | ' + document.title + ' | ' + (document.querySelector('#stats')?.children.length ?? document.body?.innerText?.slice(0,300))");console.log("UI loaded:",ready);
+ await evaljs(`(()=>{document.querySelector('nav [data-page="settings"]').click();document.getElementById("defaultPrice").value="125.50";document.getElementById("defaultQuantity").value="2";document.getElementById("saveDefaults").click();return true})()`);
+ await sleep(300);
+ await evaljs(`(async()=>{document.querySelector('nav [data-page="new"]').click();let f=document.getElementById("create");f.elements.sku.value="AUTO-001";f.elements.name.value="Test ring";f.elements.category.value="Rings";f.elements.facts.value="Verified test ring details";f.elements.materials.value="Gold";f.elements.saleQuantity.value="3";let c=document.createElement("canvas");c.width=10;c.height=10;let ctx=c.getContext("2d");ctx.fillStyle="gold";ctx.fillRect(0,0,10,10);let blob=await new Promise(r=>c.toBlob(r,"image/png"));let tr=new DataTransfer();tr.items.add(new File([blob],"render.png",{type:"image/png"}));let im=document.getElementById("photos");im.files=tr.files;im.dispatchEvent(new Event("change"));return true})()`);
+ for(let i=0;i<20;i++){if(await evaljs("document.querySelectorAll('#photoList img').length")===1)break;await sleep(150)}
+ await evaljs("document.getElementById('start').click()");
+ let simulator;for(let i=0;i<40;i++){let t=await cdp("Target.getTargets");simulator=t.targetInfos.find(x=>x.url.startsWith("chrome-extension://"+extId+"/simulator.html?job="));if(simulator)break;await sleep(250)}
+ if(!simulator)throw Error("Start did not open simulator automatically");
+ let att=await cdp("Target.attachToTarget",{targetId:simulator.targetId,flatten:true});await sleep(1000);
+ let result=await cdp("Runtime.evaluate",{expression:"document.querySelector('#notice').textContent",returnByValue:true},att.sessionId);console.log("Simulator:",result.result.value);
+ if(!result.result.value.startsWith("PASS:"))throw Error("Simulator did not complete");
+ let values=await evaljs(`(async()=>{let {list}=await import('./store.mjs');let j=(await list()).find(j=>j.product.sku==="AUTO-001");return {details:j.details,status:j.status,demo:j.simulation.demoFields,title:j.result.title,tags:j.result.tags.length}})()`);
+ console.log("Stored listing:",values);
+ if(values.status!=="simulated"||values.details.price!=="125.50"||values.details.quantity!=="3"||values.details.production!==""||values.details.shipping!==""||values.demo.join(",")!=="production,shipping"||values.tags!==13)throw Error("Autofill or test-fixture isolation failed");
+ console.log("Browser smoke passed");
+}finally{socket?.close();proc.kill();await sleep(300);/* isolated temporary browser profile intentionally not recursively deleted */}
+
+
+
+
+
