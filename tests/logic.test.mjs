@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {prepareGeneratedListing,repairTags,listingPrompt,generate} from "../extension/ai.mjs";
+import {prepareGeneratedListing,repairTags,listingPrompt,generate,composeDescription} from "../extension/ai.mjs";
 import {validateProduct,mockGenerate,cleanResult,parseVariants,verifyDraft,productIssues,draftIssues,autofillSaleDetails,localSimulationDetails} from "../extension/logic.mjs";
 const photo={name:"test.png",mime:"image/png",kind:"original",blob:new Blob(["test"],{type:"image/png"})};
 const p={sku:"ERA-25346",name:"Oval Diamond Hoop Earrings",category:"Earrings",facts:"Verified test details",materials:"Gold",images:[photo]};
@@ -65,4 +65,10 @@ test("generation retries, falls back and tops up tags",async()=>{
     assert.equal(short.result.tags.length,1);
     await assert.rejects(run([fail(429),fail(429),fail(429)]),/HTTP 429/);
   }finally{globalThis.fetch=real}
+});
+
+test("descriptions always follow the ERA format",()=>{
+  const text=composeDescription({intro:"Intro sentence.",details:[{label:"Care",value:"Soft brush"},{label:"product type",value:"Tennis bracelet"},{label:"Unknown",value:"x"},{label:"Length",value:" "}]},"Bracelets","Line one\nLine two");
+  assert.equal(text,"Intro sentence.\n\nBracelet Details\n• Product type: Tennis bracelet\n• Care: Soft brush\n\nShipping\nLine one\nLine two");
+  assert.equal(composeDescription({description:"Plain text"},"Rings"),"Plain text");
 });
