@@ -1,5 +1,7 @@
 # Cloud Edition 0.9.0
 
+**Templates:** save any product or New listing form as a template, or use Duplicate. SKU, photos, video, photo classification and confirmations are never copied. Cloud backup of templates needs the updated backend.
+
 See CLOUD_SETUP.md for Railway deployment and safe data migration. Local mode remains supported. The following historical notes describe earlier versions.
 
 # ERA Listing Studio 0.7.1 — actual Etsy drafts

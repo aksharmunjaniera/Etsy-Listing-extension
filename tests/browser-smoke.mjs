@@ -56,6 +56,15 @@ try{
  })()`);
  await sleep(800);
  if(!await evaljs("draftPosts.length===1 && draftPosts[0].title==='Reviewed gold ring' && document.getElementById('createEtsy').disabled"))throw Error("Expected one reviewed draft: "+await evaljs("document.getElementById('notice').textContent"));
+ await evaljs(`(()=>{
+   const el=id=>document.getElementById(id);
+   el("reviewTemplateName").value="Ring base";el("saveReviewTemplate").click();
+   el("duplicateProduct").click();
+ })()`);
+ await sleep(500);
+ if(!await evaljs(`(()=>{const f=document.getElementById("create");return !document.getElementById("new").hidden&&f.elements.sku.value===""&&f.elements.name.value==="Test ring"&&f.elements.category.value==="Rings"&&document.querySelectorAll("#photoList img").length===0})()`))throw Error("Duplicate must copy details without SKU or photos");
+ await evaljs(`(()=>{const el=id=>document.getElementById(id),f=el("create");el("clearPreset").click();f.elements.sku.value="AUTO-002";el("templateSelect").value="Ring base";el("templateSelect").dispatchEvent(new Event("change"))})()`);
+ if(!await evaljs(`(()=>{const f=document.getElementById("create");return f.elements.sku.value==="AUTO-002"&&f.elements.facts.value.startsWith("Verified test ring")&&f.elements.salePrice.value==="125.50"&&document.getElementById("newTaxonomy").value==="1"})()`))throw Error("Template must fill the form and keep the SKU");
  console.log("Browser smoke passed");
 }finally{socket?.close();proc.kill();await sleep(300);/* isolated temporary browser profile intentionally not recursively deleted */}
 

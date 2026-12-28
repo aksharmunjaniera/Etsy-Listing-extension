@@ -690,7 +690,7 @@ class H(BaseHTTPRequestHandler):
             if CLOUD and path=="/backup-settings":
                 with db() as c:
                     if method=="POST":
-                        settings={k:p[k] for k in ("mode","model","saleDefaults","etsyDefaults") if k in p}
+                        settings={k:p[k] for k in ("mode","model","saleDefaults","etsyDefaults","productTemplates") if k in p}
                         if len(json.dumps(settings))>256*1024:raise ValueError("Settings backup too large")
                         c.execute("INSERT INTO cloud_settings VALUES(1,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",(json.dumps(settings),));return self.out(200,{"saved":True})
                     r=c.execute("SELECT payload FROM cloud_settings WHERE id=1").fetchone();return self.out(200,json.loads(r[0]) if r else {})
