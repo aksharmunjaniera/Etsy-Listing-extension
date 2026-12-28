@@ -35,3 +35,19 @@ export async function summaries(){
     tx.oncomplete=()=>resolve(rows.sort((a,b)=>b.updated-a.updated));tx.onerror=()=>reject(tx.error)
   })
 }
+// The one unfinished New listing form. A separate database keeps it out of the product list, backups and SKU checks.
+// "fields" and "media" are separate records, so typing does not write the photos again.
+let formDb;
+async function formStore(mode,fn){
+  const db=await(formDb||=new Promise((resolve,reject)=>{
+    const req=indexedDB.open("era-listing-form",1);
+    req.onupgradeneeded=()=>req.result.createObjectStore("form");req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+  }));
+  return new Promise((resolve,reject)=>{const tx=db.transaction("form",mode),done=fn(tx.objectStore("form"));tx.oncomplete=()=>resolve(done);tx.onabort=tx.onerror=()=>reject(tx.error)});
+}
+export const saveForm=(fields,media)=>formStore("readwrite",s=>{s.put(fields,"fields");if(media)s.put(media,"media")});
+export const clearForm=()=>formStore("readwrite",s=>{s.clear()});
+export async function loadForm(){
+  const [fields,media]=await formStore("readonly",s=>["fields","media"].map(k=>s.get(k)));
+  return fields.result?{...fields.result,images:[],video:null,...media.result}:null;
+}

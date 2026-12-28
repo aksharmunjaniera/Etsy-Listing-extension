@@ -221,45 +221,16 @@ def listing_properties(lid):
     # getListingProperties is shop-scoped. The unscoped collection URL returns 404.
     if not str(lid).isdigit():raise ValueError("Invalid listing ID for attributes")
     return get("shops/"+shopid()+"/listings/"+str(lid)+"/properties")
-def reference_read(label,fn):
-    try:return fn()
-    except Exception as e:raise RuntimeError("Reference import - "+label+": "+str(e)) from None
-def reference_settings():
-    """Only read reference metadata; do not fetch any photo binary, price or description."""
-    d=reference_read("listing metadata",lambda:get("listings/"+REFERENCE_ID))
-    if str(d.get("shop_id"))!=shopid():raise ValueError("Reference listing is not owned by the connected shop")
-    inv=reference_read("listing inventory",lambda:get(inventory_path(REFERENCE_ID)))
-    readiness={str(o["readiness_state_id"]) for product in inv.get("products",[]) for o in product.get("offerings",[]) if o.get("readiness_state_id")}
-    if len(readiness)>1:raise ValueError("Reference has multiple processing profiles; select manually instead")
-    readiness_id=next(iter(readiness),d.get("readiness_state_id"))
-    try:props=reference_read("shop listing attributes",lambda:listing_properties(REFERENCE_ID)).get("results",[])
-    except RuntimeError as e:
-        if "HTTP 404" not in str(e):raise
-        props=[]
-    # Only structured, non-occasion/recipient product attributes with actual value IDs.
-    permitted={357,743,744,308,186,745,359,358}
-    attributes=[{k:x.get(k) for k in ("property_id","property_name","value_ids","values","scale_id")} for x in props if logical_property(x) in permitted and x.get("value_ids") and x.get("values") and len(x["value_ids"])==len(x["values"])]
-    return {"listing_id":REFERENCE_ID,"shop_id":shopid(),"taxonomy_id":d.get("taxonomy_id"),"shipping_profile_id":d.get("shipping_profile_id"),"readiness_state_id":readiness_id,"return_policy_id":d.get("return_policy_id"),"shop_section_id":d.get("shop_section_id"),"attributes":attributes}
-def apply_reference(p):
-    if p.get("reference_attributes") and not p.get("reference_settings"):raise ValueError("Import reference settings before applying its attributes")
-    if not p.get("reference_settings"):return
-    # Legacy UI attached the reference to every category. Never read or inherit
-    # its attributes/settings for a nonmatching product.
-    snapshot=p.get("reference_snapshot") or {}
-    if p.get("category")!="Bracelets" or (snapshot.get("taxonomy_id") is not None and str(snapshot["taxonomy_id"])!=str(p["taxonomy_id"])):
-        if p.get("reference_attributes"):raise ValueError("Reference attributes require the exact matching bracelet category")
-        return
-    if str(p.get("reference_shop"))!=shopid():raise ValueError("Reference settings belong to a different shop")
-    ref=reference_settings()
-    if p.get("reference_snapshot")!=ref:raise ValueError("Reference settings changed; re-import in Settings before creating a draft")
-    # Copy only valid existing same-shop policy, not price, SKU, production classification or photos.
-    if ref.get("return_policy_id"):p["_return_policy_id"]=ref["return_policy_id"]
-    if str(ref["taxonomy_id"])!=str(p["taxonomy_id"]):raise ValueError("Reference taxonomy changed; re-import settings")
-    if ref.get("shop_section_id"):p["_shop_section_id"]=ref["shop_section_id"]
-    if p.get("reference_attributes"):
-        if p.get("category")!="Bracelets" or str(ref["taxonomy_id"])!=str(p["taxonomy_id"]):raise ValueError("Reference attributes require the exact matching bracelet category")
-        if not ref["attributes"]:return
-        p["_attributes"]=select_attributes(p,ref["attributes"])
+SHOP_CHOICES=(("return_policy_id","policies/return","Return policy"),("shop_section_id","sections","Shop section"))
+def apply_shop_choices(p):
+    """Optional settings are used only when the connected shop really has them."""
+    # Jobs stored by older panels carry these two inside an imported bracelet reference.
+    old=p.get("reference_snapshot") if p.get("reference_settings") and p.get("category")=="Bracelets" else None
+    for key,path,label in SHOP_CHOICES:
+        value=p.get(key) or (old or {}).get(key)
+        if not value:continue
+        if any(str(r.get(key))==str(value) for r in get("shops/"+shopid()+"/"+path).get("results",[])):p["_"+key]=int(value)
+        elif p.get(key):raise ValueError(label+" not found in connected shop. Choose it again under Etsy draft settings.")
 JEWELRY_CATEGORIES=("Rings","Earrings","Bracelets","Bangles","Necklaces","Pendants","Chains")
 # Which qualified measurements ("chain length") describe the listed item itself.
 DIMENSION_WORDS={"Rings":{"band","ring"},"Earrings":{"drop","earring","hoop"},"Bracelets":{"bracelet"},"Bangles":{"bangle","bracelet"},"Necklaces":{"necklace","chain"},"Pendants":{"pendant"},"Chains":{"chain"}}
@@ -372,14 +343,6 @@ def value_key(key,value):
     if key==745 and v in ("lab created","laboratory grown","laboratory created","lab grown"):return "lab grown"
     if key==359 and v=="box clasp":return "box"
     return v
-def select_attributes(p,properties):
-    wanted=attribute_choices(p);out=[]
-    for prop in properties:
-        key=logical_property(prop);names=wanted.get(key,set())
-        if not names:continue
-        pairs=[(vid,v) for vid,v in zip(prop.get("value_ids") or [],prop.get("values") or []) if value_key(key,v) in names]
-        if pairs:out.append({**prop,"value_ids":[x[0] for x in pairs],"values":[x[1] for x in pairs]})
-    return out
 def category_properties(taxonomy_id):
     if not str(taxonomy_id).isdigit():raise ValueError("Choose an Etsy category first")
     raw=get("seller-taxonomy/nodes/"+str(taxonomy_id)+"/properties?supports_attributes=true").get("results",[])
@@ -576,6 +539,8 @@ def validate(p):
     if len(tags)!=13 or not all(valid_tag(t) for t in tags) or len({t.lower().strip() for t in tags})!=13:raise ValueError("Exactly 13 distinct Etsy tags required (max 20 chars; no unsupported symbols or commas)")
     for k in ("taxonomy_id","shipping_profile_id","readiness_state_id","quantity"):
         if not str(p.get(k,"")).isdigit() or int(p[k])<1:raise ValueError("Positive "+k+" required")
+    for k,_,label in SHOP_CHOICES:
+        if p.get(k) and not str(p[k]).isdigit():raise ValueError(label+" must be a numeric ID")
     if int(p["quantity"])>999:raise ValueError("Listing quantity must be 1-999; enter stock, not price")
     if not 0<float(p.get("price",0))<1e8:raise ValueError("Verified positive listing price required")
     if p.get("who_made") not in ("i_did","collective") or not p.get("when_made"):raise ValueError("Confirm production method. Listings requiring a production partner are not yet supported.")
@@ -646,10 +611,10 @@ def edit(id,**fields):
 def prepare(p,step=lambda text:None):
     """Every read-only Etsy check. Returns the payload with shop-bound settings and attributes."""
     step("Validating Etsy category and shop profiles");preflight(p)
-    # Do not allow client-provided internal payload keys to bypass shop-bound reference reads.
+    # Do not allow client-provided internal payload keys to bypass these checks.
     p={k:v for k,v in p.items() if not k.startswith("_")}
     p["when_made"]=current_when_made(p["when_made"])
-    apply_reference(p)
+    apply_shop_choices(p)
     if p.get("auto_attributes") and p.get("category") in JEWELRY_CATEGORIES:
         step("Matching verified Etsy category attributes")
         p["_attributes"]=taxonomy_attributes(p)
@@ -870,14 +835,15 @@ class H(BaseHTTPRequestHandler):
             if CLOUD and path=="/backup-settings":
                 with db() as c:
                     if method=="POST":
-                        settings={k:p[k] for k in ("mode","model","saleDefaults","etsyDefaults","productTemplates") if k in p}
+                        settings={k:p[k] for k in ("mode","model","saleDefaults","etsyDefaults","productTemplates","usualSizes") if k in p}
                         if len(json.dumps(settings))>256*1024:raise ValueError("Settings backup too large")
                         c.execute("INSERT INTO cloud_settings VALUES(1,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",(json.dumps(settings),));return self.out(200,{"saved":True})
                     r=c.execute("SELECT payload FROM cloud_settings WHERE id=1").fetchone();return self.out(200,json.loads(r[0]) if r else {})
-            if method=="GET" and path=="/reference":return self.out(200,reference_settings())
             if method=="GET" and path=="/taxonomy":return self.out(200,get("seller-taxonomy/nodes"))
             if method=="GET" and path=="/shipping":return self.out(200,get("shops/"+shopid()+"/shipping-profiles"))
             if method=="GET" and path=="/processing":return self.out(200,get("shops/"+shopid()+"/readiness-state-definitions"))
+            if method=="GET" and path=="/return-policies":return self.out(200,get("shops/"+shopid()+"/policies/return"))
+            if method=="GET" and path=="/sections":return self.out(200,get("shops/"+shopid()+"/sections"))
             if method=="POST" and path=="/attributes/preview":return self.out(200,attribute_preview(p))
             if method=="POST" and path=="/drafts":return self.out(201,submit(p))
             if method=="POST" and re.fullmatch(r"/drafts/[a-f0-9]{24}/retry",path):return self.out(200,retry_rejected(path.split("/")[2],p))
