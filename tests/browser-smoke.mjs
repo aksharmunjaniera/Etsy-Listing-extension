@@ -17,7 +17,7 @@ try{
  const {sessionId}=await cdp("Target.attachToTarget",{targetId,flatten:true});await cdp("Page.navigate",{url:"chrome-extension://"+extId+"/index.html"},sessionId);await sleep(2500);
  async function evaljs(expression){let result=await cdp("Runtime.evaluate",{expression,awaitPromise:true,returnByValue:true},sessionId);if(result.exceptionDetails)throw Error(JSON.stringify(result.exceptionDetails));return result.result.value}
  console.log("Extension ID:",extId);let ready=await evaljs("location.href + ' | ' + document.title + ' | ' + (document.querySelector('#stats')?.children.length ?? document.body?.innerText?.slice(0,300))");console.log("UI loaded:",ready);
- await evaljs(`(()=>{document.querySelector('nav [data-page="settings"]').click();document.getElementById("defaultPrice").value="125.50";document.getElementById("defaultQuantity").value="2";document.getElementById("saveDefaults").click();return true})()`);
+ await evaljs(`(()=>{document.querySelector('nav [data-page="settings"]').click();document.getElementById("defaultPrice").value="125.50";document.getElementById("defaultQuantity").value="2";document.getElementById("saveSettings").click();return true})()`);
  await sleep(300);
  await evaljs(`(async()=>{document.querySelector('nav [data-page="new"]').click();let f=document.getElementById("create");f.elements.sku.value="AUTO-001";f.elements.name.value="Test ring";f.elements.category.value="Rings";f.elements.facts.value="Verified test ring details";f.elements.materials.value="Gold";f.elements.saleQuantity.value="3";let c=document.createElement("canvas");c.width=10;c.height=10;let ctx=c.getContext("2d");ctx.fillStyle="gold";ctx.fillRect(0,0,10,10);let blob=await new Promise(r=>c.toBlob(r,"image/png"));let tr=new DataTransfer();tr.items.add(new File([blob],"render.png",{type:"image/png"}));let im=document.getElementById("photos");im.files=tr.files;im.dispatchEvent(new Event("change"));return true})()`);
  for(let i=0;i<20;i++){if(await evaljs("document.querySelectorAll('#photoList img').length")===1)break;await sleep(150)}
@@ -41,6 +41,7 @@ try{
  await evaljs("document.getElementById('start').click()");
  for(let i=0;i<50;i++){if(await evaljs("!document.getElementById('review').hidden && !document.getElementById('start').disabled"))break;await sleep(150)}
  if(!await evaljs("!document.getElementById('review').hidden && !document.getElementById('liveReviewConfirm').checked && draftPosts.length===0"))throw Error("Generation must stop at review");
+ if(!await evaljs(`(()=>{const el=id=>document.getElementById(id);el("createEtsy").click();return draftPosts.length===0&&el("noticeText").textContent==="Mark at least one genuine photo."&&el("reviewDrop").open&&el("contentCard").open&&[...document.querySelectorAll("#review .card")].map(c=>c.id).slice(0,4).join()==="reviewDrop,contentCard,saleCard,etsyCard"})()`))throw Error("An incomplete listing must name the next step and send nothing");
  await evaljs("document.getElementById('simulate').click()");
  let simulator;for(let i=0;i<40;i++){let t=await cdp("Target.getTargets");simulator=t.targetInfos.find(x=>x.url.startsWith("chrome-extension://"+extId+"/simulator.html?job="));if(simulator)break;await sleep(250)}
  if(!simulator)throw Error("Manual local test did not open simulator");
