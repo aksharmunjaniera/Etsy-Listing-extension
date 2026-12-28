@@ -1,4 +1,5 @@
-import base64,importlib.util,io,json,pathlib,re,shutil,tempfile,time,unittest,urllib.error,urllib.parse as up
+import base64,importlib.util,io,json,pathlib,re,shutil,tempfile,time,unittest,urllib.error,urllib.parse as up,sys
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"backend"))
 from unittest.mock import patch
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 def load(folder):
@@ -16,6 +17,7 @@ class FakeEtsy:
         return result
     def answer(self,path,method,data):
         if path=="seller-taxonomy/nodes":return {"results":[{"id":10,"name":"Jewelry","children":[{"id":11,"name":"Rings","children":[]}]}]}
+        if path.endswith("economic-operators"):return {"results":[{"economic_operator_id":7,"operator_name":"Workshop","country_iso":"IN","email":"private@x.invalid"},{"economic_operator_id":8,"operator_name":"EU office","country_iso":"DE"}]}
         if path.endswith("shipping-profiles"):return {"results":[{"shipping_profile_id":2}]}
         if path.endswith("readiness-state-definitions"):return {"results":[{"readiness_state_id":3,"readiness_state":"made_to_order"}]}
         if re.fullmatch(r"shops/10/listings",path):
@@ -85,6 +87,44 @@ class ResumeTest(unittest.TestCase):
         self.assertEqual(self.run_job()[1]["status"],"created");self.assertRaises(ValueError,self.m.release,id)
     def test_new_year_does_not_break_verification(self):
         self.m.verify_listing({**{k:self.p[k] for k in ("title","description","taxonomy_id","shipping_profile_id","who_made","tags")},"materials":["Gold"],"when_made":"2020_2027","is_supply":False,"should_auto_renew":False},{**self.p,"when_made":"2020_2026"})
+    def test_draft_checks_and_category_reads_are_not_repeated(self):
+        self.run_job();calls=self.etsy.calls
+        self.assertEqual((calls.count("GET nodes"),calls.count("GET listing")),(1,3))
+        # A slow upload is checked again, and a draft that was published meanwhile takes no more photos.
+        self.etsy.__init__(self.m);self.p["sku"]="R-2";clock=[0.0]
+        real=self.etsy.request
+        def slow(url,method="GET",data=None,headers=None):
+            result=real(url,method,data,headers)
+            if method=="POST" and url.endswith("/images"):clock[0]+=15;self.etsy.listings[100]["state"]="active" if self.etsy.listings[100]["photos"]==2 else "draft"
+            return result
+        with patch.object(self.m,"request",slow),patch.object(self.m.time,"monotonic",lambda:clock[0]):_,row=self.run_job()
+        self.assertEqual((row["status"],self.etsy.listings[100]["photos"]),("uncertain",2));self.assertIn("Write blocked",row["error"])
+    def test_eu_product_safety(self):
+        self.assertEqual(self.m.operators()[0],{"economic_operator_id":7,"operator_name":"Workshop","country_iso":"IN"})
+        self.p.update(gpsr_manufacturer="7",gpsr_responsible="8",gpsr_safety_warnings=" Small parts & chains ")
+        _,row=self.run_job();x=self.etsy.listings[100]
+        self.assertEqual((row["status"],row["error"]),("created",""))
+        self.assertEqual([x.get("gpsr_"+k) for k in ("manufacturer_type","manufacturer_id","responsible_person_type","responsible_person_id","safety_warnings")],["economic_operator","7","economic_operator","8","Small parts & chains"])
+        for change,text in (({"gpsr_responsible":"7"},"European Union"),({"gpsr_manufacturer":"9"},"not found"),({"gpsr_manufacturer":"me"},"must be your shop")):
+            with self.subTest(text),self.assertRaisesRegex(ValueError,text):self.m.submit({**self.p,"sku":"X-1",**change})
+        # Etsy drops a field: the draft is kept and the field is named.
+        self.p.update(sku="R-9",gpsr_manufacturer="seller",gpsr_responsible="");real=self.etsy.answer
+        def drop(path,method,data):
+            x=real(path,method,data)
+            if isinstance(x,dict):x.pop("gpsr_manufacturer_type",None)
+            return x
+        with patch.object(self.etsy,"answer",drop):_,row=self.run_job()
+        self.assertEqual(row["status"],"created");self.assertIn("EU product safety fields in Etsy: manufacturer",row["error"])
+    def test_clean_up_keeps_history_and_recent_photos(self):
+        old,_=self.run_job();self.p["sku"]="R-NEW";new,_=self.run_job()
+        with self.m.db() as c:c.execute("UPDATE drafts SET created=created-31*86400 WHERE id=?",(old,))
+        def stored(id):
+            with self.m.db() as c:return c.execute("SELECT request FROM drafts WHERE id=?",(id,)).fetchone()[0]
+        before=stored(old);plan=self.m.clean_up();self.assertEqual((plan["jobs"],plan["done"],stored(old)),(1,False,before));self.assertGreater(plan["bytes"],0)
+        self.assertEqual(self.m.clean_up(True)["jobs"],1)
+        self.assertNotIn('"data"',stored(old));self.assertIn('"data"',stored(new));self.assertEqual(self.m.clean_up()["jobs"],0)
+        self.assertEqual(self.m.row(old)["status"],"created");self.assertEqual(self.m.diagnostics(old)["sku"],"R-1")
+        with self.assertRaises(self.m.sqlite3.IntegrityError):self.m.submit({**self.p,"sku":"R-1"})
 class RetryTest(unittest.TestCase):
     def test_only_safe_requests_are_repeated(self):
         with tempfile.TemporaryDirectory() as t:

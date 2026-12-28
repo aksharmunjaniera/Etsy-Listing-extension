@@ -2,6 +2,8 @@ import os, copy, unicodedata, zlib, base64, hashlib, json, re, secrets, sqlite3,
 from pathlib import Path
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from era_attributes import JEWELRY_CATEGORIES, ATTRIBUTE_NAMES, norm, logical_property, unclear_stones, attribute_choices, value_key, verify_attributes
+from era_listing import lengths, inventory, inventory_path, verify_inventory, verify_listing, safety_gaps, normalize_materials, title_problem, valid_tag
 ROOT=Path(__file__).resolve().parent
 CLOUD=os.environ.get("ERA_CLOUD")=="1"
 DATA=Path(os.environ.get("RAILWAY_VOLUME_MOUNT_PATH",str(ROOT/"data"))) if CLOUD else ROOT/"data"
@@ -61,6 +63,8 @@ def persist_session():
         temp=DATA/"oauth.tmp"
         temp.write_bytes(VAULT.encrypt(json.dumps({"token":TOKEN,"oauth":OAUTH}).encode()))
         os.replace(temp,DATA/"oauth.enc")
+# Held while photos are stored and recorded, so a clean-up cannot remove a file that is about to be used.
+MEDIA_LOCK=threading.RLock()
 def media_save(payload):
     # Never accept object pointers supplied by a client: replace with verified bytes.
     if not CLOUD:return payload
@@ -187,6 +191,16 @@ def auth():
             TOKEN.update(t,expires_at=time.time()+int(t["expires_in"])-60);persist_session()
         return {"x-api-key":c["etsy_keystring"]+":"+c["etsy_shared_secret"],"Authorization":"Bearer "+TOKEN["access_token"]}
 def get(path):return request(BASE+path,headers=auth())
+# Etsy's category data is the same for every shop and changes rarely. Empty answers are not kept.
+CATEGORY_CACHE={}
+def category_data(path):
+    kept=CATEGORY_CACHE.get(path)
+    if kept and time.monotonic()-kept[0]<3600:return kept[1]
+    data=get(path)
+    if isinstance(data.get("results"),list) and data["results"]:
+        if len(CATEGORY_CACHE)>40:CATEGORY_CACHE.clear()
+        CATEGORY_CACHE[path]=(time.monotonic(),data)
+    return data
 def connected_shop():
     h=auth();uid=h["Authorization"].split(" ",1)[1].split(".")[0]
     if not uid.isdigit():raise ValueError("Unable to verify Etsy account owner")
@@ -207,7 +221,7 @@ def raw_video(v):
     if not 12<=len(raw)<=15*1024*1024 or raw[4:8]!=b"ftyp":raise ValueError("MP4 video must be valid and at most 15 MB")
     return raw
 def video_write(lid,v):
-    check_draft(lid);raw=raw_video(v);boundary=secrets.token_hex(20)
+    writable(lid);raw=raw_video(v);boundary=secrets.token_hex(20)
     b=("--"+boundary+'\r\nContent-Disposition: form-data; name="name"\r\n\r\nProduct video\r\n--'+boundary+'\r\nContent-Disposition: form-data; name="video"; filename="product.mp4"\r\nContent-Type: video/mp4\r\n\r\n').encode()+raw+("\r\n--"+boundary+"--\r\n").encode()
     return request(BASE+"shops/"+shopid()+"/listings/"+lid+"/videos","POST",b,{**auth(),"Content-Type":"multipart/form-data; boundary="+boundary})
 def raw_image(im):
@@ -232,121 +246,27 @@ def apply_shop_choices(p):
         if not value:continue
         if any(str(r.get(key))==str(value) for r in get("shops/"+shopid()+"/"+path).get("results",[])):p["_"+key]=int(value)
         elif p.get(key):raise ValueError(label+" not found in connected shop. Choose it again under Etsy draft settings.")
-JEWELRY_CATEGORIES=("Rings","Earrings","Bracelets","Anklets","Bangles","Necklaces","Pendants","Chains","Sets")
-# Which qualified measurements ("chain length") describe the listed item itself.
-DIMENSION_WORDS={"Rings":{"band","ring"},"Earrings":{"drop","earring","hoop"},"Bracelets":{"bracelet"},"Anklets":{"anklet"},"Bangles":{"bangle","bracelet"},"Necklaces":{"necklace","chain"},"Pendants":{"pendant"},"Chains":{"chain"}}
-OTHER_PARTS=set().union(*DIMENSION_WORDS.values())
-ATTRIBUTE_NAMES={
-    357:("materials","material"),743:("gold solidity","gold type"),744:("gold purity","gold karat","gold carat","gold fineness"),
-    308:("gemstone","gemstone type","stone type"),186:("adjustable","adjustability"),745:("stone source","gemstone source","diamond source"),
-    55:("bracelet length","necklace length","chain length","length"),68:("bracelet width","band width","chain width","width"),359:("closure","clasp","closure type"),358:("jewellery style","jewelry style"),3:("occasion",),342:("recipient","recipient type")
-}
-def norm(x):
-    return " ".join(re.sub(r"[^a-z0-9]+"," ",str(x).casefold()).split())
-def logical_property(prop):
-    names={norm(prop.get(k,"")) for k in ("name","display_name","property_name")}
-    for key,aliases in ATTRIBUTE_NAMES.items():
-        if names.intersection(aliases):return key
-    # An old known ID is acceptable only when the schema has no usable name.
-    if not names-{"","none"} and prop.get("property_id") in ATTRIBUTE_NAMES:return prop["property_id"]
-    return None
-STONES={"sapphire":"sapphires?","ruby":"rub(?:y|ies)","emerald":"emeralds?","moissanite":"moissanites?","pearl":"pearls?","amethyst":"amethysts?","aquamarine":"aquamarines?","topaz":"topaz(?:es)?","opal":"opals?","garnet":"garnets?","diamond":"diamonds?"}
-STONE_NAMES="(?:"+"|".join(STONES.values())+")"
-# Words after a stone name that make it a cut, a shape or a colour ("emerald cut", "topaz blue").
-CUT_WORDS=r"(?:[ -]*(?:cut|cuts|shape|shapes|shaped)\b(?!\s*:))"
-NOT_A_STONE=r"(?:"+CUT_WORDS+r"|[ -]*(?:lab|natural|diamonds?|moissanites?|blue|white|green|red|pink|purple|yellow|colou?r(?:ed)?|tone|finish|pattern)\b)"
-DESIGN_WORDS=r"(?:eternity|tennis|rings?|bands?|bracelets?|bangles?|necklaces?|pendants?|earrings?|studs?|hoops?|chains?|halo|solitaire)"
-def fact_lines(*texts):
-    """Facts by line, without negative or ambiguous clauses: one disclaimer must not suppress every other attribute."""
-    negative=r"\b(?:not|fake|imitation|simulated|plated|filled|vermeil)\b|\b(?:no|without)\s+(?:\w+\s+)?(?:gem|stones?|gemstones?|"+STONE_NAMES+r")\b"
-    out=[]
-    for text in texts:
-        for line in re.split(r"[;\n]|(?<=[.!?])\s+",text):
-            kept=",".join(c for c in line.split(",") if not re.search(negative,c)).strip()
-            if kept:out.append(kept)
-    return out
-def stone_facts(lines,materials):
-    """Stones stated as the stone, and names that were mentioned without saying so."""
-    text="\n".join(lines);stated=set();unclear=set()
-    # The words "diamond cut" describe a chain finish; "Diamond cut: oval" describes a diamond.
-    has_diamond=bool(re.search(r"\bdiamonds?\b(?!"+CUT_WORDS+r"|[ -]*(?:pattern|textured?)\b)",text))
-    if has_diamond:stated.add("diamond")
-    # "Shape: round, emerald" lists cuts, up to the next label.
-    text=re.sub(r"\b(?:cuts?|shapes?)\s*:(?:(?!\b\w+\s*:)[^\n.])*","",text)
-    for stone,word in STONES.items():
-        name=r"\b"+word+r"\b"
-        if stone=="diamond" or not re.search(name,text):continue
-        plain=name+r"(?!"+NOT_A_STONE+r")"
-        label=r"\b(?:(?:gem)?stones?(?: type)?|gems?)\s*[:=][^.]*?"
-        source=r"\b(?:natural|genuine|real|(?:lab|laboratory)[ -](?:grown|created))[ -]+"
-        listed=any(re.fullmatch(r"\s*(?:natural |genuine |lab[ -](?:grown|created) )?"+word+r"(?: (?:gem)?stones?)?\s*",m) for m in materials.split(","))
-        alone=any(re.fullmatch(r"\s*(?:natural |genuine )?"+word+r"\s*[.!]?",line) for line in lines)
-        if stone=="moissanite" or listed or alone or re.search(label+plain,text) \
-           or re.search(name+r"[ -]+(?:(?:center|centre|accent|side|main)[ -]+)?(?:gem)?stones?\b|"+name+r"[ -]+(?:gems?|accents?|beads?)\b",text) \
-           or (stone!="topaz" and re.search(r"\b"+{"ruby":"rubies"}.get(stone,stone+"s")+r"\b(?!"+NOT_A_STONE+r")",text)) \
-           or re.search(source+plain+(r"(?![ -]+"+DESIGN_WORDS+r"\b)" if has_diamond else ""),text):stated.add(stone)
-        elif not re.search(name+CUT_WORDS,text) and re.search(plain,re.sub(r"mother[ -]of[ -]pearl","",text)):unclear.add(stone)
-    return stated,unclear
-def unclear_stones(p):
-    materials=str(p.get("materials","")).lower();return sorted(stone_facts(fact_lines(str(p.get("source_facts","")).lower(),materials),materials)[1])
-GOLD_COLOR="(?:yellow|white|rose)"
-GOLD_LIST=GOLD_COLOR+r"(?:(?:\s*[,/&+]\s*(?:(?:or|and)\s+)?|\s+(?:or|and)\s+)"+GOLD_COLOR+r"\b)*"
-def gold_colors(text):
-    """Colours of the gold itself, including lists such as "white, yellow or rose gold"."""
-    found=re.findall(r"\b"+GOLD_LIST+r"\s+gold\b",text)+re.findall(r"\b(?:gold|metal)(?:\s+colou?rs?|\s+options?)?\s*(?::|\bin\b|\()\s*("+GOLD_LIST+r")\b(?!\s*(?:diamonds?|shaped?|cut|motif|design|flower))",text)
-    return {c for x in found for c in re.findall(GOLD_COLOR,x)}
-def attribute_choices(p):
-    facts=str(p.get("source_facts","")).lower().replace("\u2013","-").replace("\u2011","-")
-    materials=str(p.get("materials","")).lower()
-    lines=fact_lines(facts,materials);evidence="\n".join(lines)
-    dims=[str(x).lower() for x in p.get("dimensions",[])]
-    options=" ".join(str(r["values"][dims.index("material")]) for r in p.get("variants",[]) if "material" in dims and len(r.get("values",[]))>dims.index("material")).lower()
-    metal=options if options and re.search(r"\b(?:gold|silver|platinum)\b",options) else evidence
-    choices={}
-    def add(pid,*values):choices.setdefault(pid,set()).update(norm(v) for v in values)
-    if re.search(r"\bgold\b",metal):
-        add(357,"Gold")
-        for color in gold_colors(metal):add(357,color+" gold")
-        for purity in ("9k","10k","14k","18k","22k","24k"):
-            if re.search(r"\b"+purity[:-1]+r"\s*(?:k|kt|karat)\b",metal):add(744,purity)
-    if re.search(r"\bsterling\b|\bs?925\b[\s,()/-]*silver\b|\bsilver\b[\s,(/-]*s?925\b|\bs925\b",metal):add(357,"Silver","Sterling silver")
-    elif any(re.fullmatch(r"\s*(?:solid )?silver\s*",x) for x in materials.split(",")):add(357,"Silver")
-    if re.search(r"\bplatinum\b",metal):add(357,"Platinum")
-    for stone in stone_facts(lines,materials)[0]:add(308,stone.title())
-    for clasp in ("lobster","spring ring","toggle"):
-        if re.search(r"\b"+clasp+r"\s+clasp\b",evidence):add(359,clasp.title())
-    if re.search(r"\bsolid\s+(?:(?:\d+\s*k\s+)?(?:yellow|rose|white)\s+|\d+\s*k\s+)?gold\b",evidence):add(743,"Solid gold")
-    if re.search(r"\blab[ -](?:grown|created)\s+diamonds?\b",evidence) and not re.search(r"\bnatural\s+diamonds?\b",evidence):add(745,"Lab grown")
-    elif re.search(r"\bnatural\s+diamonds?\b",evidence) and not re.search(r"\blab[ -](?:grown|created)\s+diamonds?\b",evidence):add(745,"Natural")
-    if re.search(r"\bbox\s+clasp\b",evidence):add(359,"Box")
-    if re.search(r"\b(?:fixed length|non-adjustable|not adjustable|adjustable\s*:\s*no)\b",facts):add(186,"No")
-    if re.search(r"\bminimalist\b",evidence):add(358,"Minimalist")
-    for key,label in ((358,"style"),(3,"occasion"),(342,"recipient")):
-        m=re.search(r"(?:^|[;\n,])\s*"+label+r"\s*:\s*([^;\n,]+)",facts)
-        if m and len(m[1].strip())<=35 and not re.search(r"\b(?:not|no|unknown)\b",m[1]):add(key,m[1].strip())
-    # Numeric dimensions are explicit only. Do not infer sizes from photos.
-    for key,label in ((55,"length"),(68,"width")):
-        category=p.get("category") or "Bracelets";own=DIMENSION_WORDS.get(category,set())
-        found=re.findall(r"(?:\b([a-z]+)[ \t]+)?\b"+label+r"\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(inches|inch|in|cm|centimetres|centimeters|mm|millimetres|millimeters|\")",facts)
-        # The unqualified length of a pendant or a set could belong to several parts, so it must be named.
-        matches=[(n,unit) for part,n,unit in found if (part in own or (part not in OTHER_PARTS and category not in ("Pendants","Sets")))]
-        if key==55 and len(p.get("length_options",[]))==1 and not matches:
-            matches=re.findall(r"^(\d+(?:\.\d+)?)\s*(inches|inch|in|cm|mm|\")$",str(p["length_options"][0]).strip().lower())
-        if len(matches)==1:
-            n,unit=matches[0];u="inches" if unit in ("inch","in","inches",'"') else "cm" if unit in ("cm","centimetres","centimeters") else "mm"
-            choices[key]={f"{float(n):g} {u}"}
-    return choices
-def value_key(key,value):
-    v=norm(value)
-    if key==744:
-        m=re.fullmatch(r"(\d+)\s*(?:k|kt|karat|karats|carat|carats)",v)
-        if m:return m[1]+"k"
-    if key==745 and v in ("lab created","laboratory grown","laboratory created","lab grown"):return "lab grown"
-    if key==359 and v=="box clasp":return "box"
-    return v
+EU=set("AT BE BG CY CZ DE DK EE ES FI FR GR HR HU IE IT LT LU LV MT NL PL PT RO SE SI SK".split())
+def operators():
+    """Manufacturers and EU responsible persons saved in the shop. Their address, email and phone stay in Etsy."""
+    return [{k:r.get(k) for k in ("economic_operator_id","operator_name","country_iso")} for r in get("shops/"+shopid()+"/economic-operators").get("results",[])]
+def apply_safety(p):
+    """Optional EU product safety fields. "seller" is the shop itself, a number is a record saved in Etsy."""
+    fields={};rows=None
+    for key,name,label in (("gpsr_manufacturer","gpsr_manufacturer","Manufacturer"),("gpsr_responsible","gpsr_responsible_person","EU responsible person")):
+        value=str(p.get(key) or "")
+        if not value:continue
+        if value=="seller":fields[name+"_type"]="seller";continue
+        if rows is None:rows=operators()
+        found=next((r for r in rows if str(r["economic_operator_id"])==value),None)
+        if not found:raise ValueError(label+" not found in connected shop. Choose it again under Etsy settings.")
+        if key=="gpsr_responsible" and found["country_iso"] not in EU:raise ValueError("The EU responsible person must have an address in the European Union: "+str(found["operator_name"]))
+        fields.update({name+"_type":"economic_operator",name+"_id":int(value)})
+    if str(p.get("gpsr_safety_warnings") or "").strip():fields["gpsr_safety_warnings"]=p["gpsr_safety_warnings"].strip()
+    if fields:p["_safety"]=fields
 def category_properties(taxonomy_id):
     if not str(taxonomy_id).isdigit():raise ValueError("Choose an Etsy category first")
-    raw=get("seller-taxonomy/nodes/"+str(taxonomy_id)+"/properties?supports_attributes=true").get("results",[])
+    raw=category_data("seller-taxonomy/nodes/"+str(taxonomy_id)+"/properties?supports_attributes=true").get("results",[])
     if not isinstance(raw,list):raise ValueError("Unexpected Etsy category-property response")
     return raw
 def attribute_preview(p):
@@ -396,123 +316,15 @@ def taxonomy_attributes(p,raw=None):
     p["_attribute_gaps"]=[ATTRIBUTE_NAMES[k][0]+": "+", ".join(sorted(vals-covered.get(k,set()))) for k,vals in wanted.items() if vals-covered.get(k,set())]+unclear
     if not raw:p["_attribute_gaps"].append("Etsy returned no supported category attributes")
     return props
-def same_attribute(actual,expected):
-    key=logical_property(expected)
-    if expected.get("scale_id") is not None and str(actual.get("scale_id"))!=str(expected["scale_id"]):return False
-    if key in (55,68):
-        try:return [float(v) for v in actual.get("values") or []]==[float(v) for v in expected["values"]]
-        except (ValueError,TypeError):return False
-    ids=set(actual.get("value_ids") or [])
-    names={value_key(key,x) for x in actual.get("values") or []}
-    return ids==set(expected["value_ids"]) or names=={value_key(key,x) for x in expected["values"]}
-def verify_attributes(actual,expected):
-    for x in expected:
-        matches=[a for a in actual if str(a.get("property_id"))==str(x["property_id"]) or (logical_property(x) is not None and logical_property(a)==logical_property(x))]
-        if not any(same_attribute(a,x) for a in matches):raise ValueError("Attribute verification mismatch: "+str(x["property_name"]))
-def lengths(p):
-    options=p.get("length_options",[])
-    if not isinstance(options,list) or len(options)>30 or any(not isinstance(x,str) or not x.strip() or len(x)>45 for x in options) or len({x.lower() for x in options})!=len(options):raise ValueError("Invalid bracelet length options")
-    if options and p.get("category")!="Bracelets":raise ValueError("Bracelet length options require a bracelet")
-    return options
 def personalization_write(lid,p):
-    check_draft(lid)
+    writable(lid)
     payload={"personalization_questions":[{"question_type":"dropdown","question_text":"Bracelet Length","required":True,"options":[{"label":x} for x in lengths(p)]}]}
     return js(BASE+"shops/"+shopid()+"/listings/"+lid+"/personalization?supports_multiple_personalization_questions=true","POST",payload,auth())
 def attributes_write(lid,properties):
     for prop in properties:
-        check_draft(lid)
+        writable(lid)
         payload={k:prop[k] for k in ("value_ids","values","scale_id") if prop.get(k)!=None}
         form(BASE+"shops/"+shopid()+"/listings/"+lid+"/properties/"+str(prop["property_id"]),"PUT",payload,auth())
-def inventory(p):
-    dims=p.get("dimensions",[]);rows=p.get("variants",[])
-    if len(dims)>3 or len({str(d).lower() for d in dims})!=len(dims) or any(not str(d).strip() for d in dims):raise ValueError("Invalid variation dimensions")
-    if bool(dims)!=bool(rows) or len(rows)>400:raise ValueError("Explicit variant combinations required (up to 400)")
-    ids=[513,514,516][:len(dims)];products=[];skus=set();combos=set()
-    for r in rows or [{"sku":p["sku"],"values":[],"price":p["price"],"quantity":p["quantity"]}]:
-        v=r["values"];sku=str(r["sku"]);combo=tuple(str(x).lower() for x in v)
-        if not re.fullmatch(r"[\w.-]{1,80}",sku) or sku.lower() in skus or combo in combos or len(v)!=len(dims) or any(not str(x).strip() for x in v) or not 0<float(r["price"])<1e8 or not str(r["quantity"]).isdigit():raise ValueError("Invalid or duplicate variant SKU, values, price or quantity")
-        skus.add(sku.lower());combos.add(combo)
-        products.append({"sku":sku,"property_values":[{"property_id":i,"property_name":n,"value_ids":[],"scale_id":None,"values":[x]} for i,n,x in zip(ids,dims,v)],"offerings":[{"price":float(r["price"]),"quantity":int(r["quantity"]),"is_enabled":True,"readiness_state_id":int(p["readiness_state_id"])}]})
-    if any(not 0<=x["offerings"][0]["quantity"]<=999 for x in products):raise ValueError("Variant quantity must be 0-999")
-    if p.get("material_template"):
-        expected={f"{k} {c} Gold" for k in ("14K","18K") for c in ("Yellow","Rose","White")}
-        if dims!=["Material"] or len(rows)!=6 or {v["values"][0] for v in rows}!=expected or not p.get("shared_quantity"):raise ValueError("ERA six-material template requires all six Material variants and shared quantity")
-        # Explicit rows are created from actual seller-entered price and stock.
-        for purity in ("14K","18K"):
-            if len({float(r["price"]) for r in rows if r["values"][0].startswith(purity)})!=1:raise ValueError("Six-material template requires equal prices across each purity's three colours")
-    if p.get("shared_quantity") and any(x["offerings"][0]["quantity"]!=int(p["quantity"]) for x in products):raise ValueError("All variant quantities must match shared listing quantity")
-    return {"products":products,"price_on_property":ids,"quantity_on_property":[] if p.get("shared_quantity") else ids,"sku_on_property":ids,"readiness_state_on_property":[]}
-def inventory_path(lid):
-    return "listings/"+str(lid)+"/inventory?max_variations_supported=3"
-def money_amount(value):
-    return float(value["amount"])/float(value["divisor"]) if isinstance(value,dict) else float(value)
-def property_map(product):
-    result={}
-    for prop in product.get("property_values") or []:
-        name=norm(prop.get("property_name",""))
-        if not name or name in result:raise ValueError("Unexpected duplicate/blank variation property")
-        result[name]=tuple(" ".join(str(v).casefold().split()) for v in prop.get("values") or [])
-    return result
-def verify_inventory(actual,expected):
-    products=[r for r in actual.get("products",[]) if not r.get("is_deleted")]
-    if len(products)!=len(expected["products"]):raise ValueError("Variation count mismatch: expected "+str(len(expected["products"])),)
-    actual_by_sku={str(r.get("sku")):r for r in products}
-    if len(actual_by_sku)!=len(products) or set(actual_by_sku)!={str(r["sku"]) for r in expected["products"]}:raise ValueError("Variant SKU mismatch")
-    mapping={}
-    for e in expected["products"]:
-        a=actual_by_sku[e["sku"]]
-        if property_map(a)!=property_map(e):raise ValueError("Variation option mismatch: "+e["sku"])
-        a_names={norm(v.get("property_name","")):v.get("property_id") for v in a.get("property_values") or []}
-        for prop in e.get("property_values",[]):
-            key=prop["property_id"];actual_id=a_names[norm(prop["property_name"])]
-            if actual_id is None or (key in mapping and mapping[key]!=actual_id):raise ValueError("Variation property ID mismatch")
-            mapping[key]=actual_id
-        offerings=[o for o in a.get("offerings",[]) if not o.get("is_deleted")]
-        if len(offerings)!=1:raise ValueError("Missing/extra offering: "+e["sku"])
-        v=offerings[0];w=e["offerings"][0]
-        if abs(money_amount(v["price"])-w["price"])>.005 or int(v["quantity"])!=w["quantity"] or v.get("is_enabled") is not True:raise ValueError("Variant price, quantity or visibility mismatch: "+e["sku"])
-        if str(v.get("readiness_state_id"))!=str(w["readiness_state_id"]):raise ValueError("Variant processing profile mismatch: "+e["sku"])
-    for key in ("price_on_property","quantity_on_property","sku_on_property","readiness_state_on_property"):
-        if key not in actual or {str(v) for v in actual[key]}!={str(mapping.get(x,x)) for x in expected[key]}:raise ValueError("Variation configuration mismatch: "+key)
-def verify_listing(actual,p):
-    # Required create fields must survive a fresh read. Etsy may HTML-escape text on response.
-    import html
-    for k in ("title","description"):
-        if html.unescape(str(actual.get(k,""))).replace("\r\n","\n").strip()!=str(p[k]).replace("\r\n","\n").strip():raise ValueError("Listing verification mismatch: "+k)
-    for k in ("taxonomy_id","shipping_profile_id","who_made","when_made"):
-        if re.sub(r"^2020_20\d\d$","2020_now",str(actual.get(k)))!=re.sub(r"^2020_20\d\d$","2020_now",str(p[k])):raise ValueError("Listing verification mismatch: "+k)
-    for k,expected in (("tags",p["tags"]),("materials",normalize_materials(p.get("materials","")))):
-        if {str(v).strip().casefold() for v in actual.get(k,[])}!={str(v).strip().casefold() for v in expected}:raise ValueError("Listing verification mismatch: "+k)
-    if actual.get("listing_type",actual.get("type","physical"))!="physical":raise ValueError("Unexpected listing type")
-    if actual.get("is_supply") is not False or actual.get("should_auto_renew") is not False:raise ValueError("Listing supply/renewal settings mismatch")
-    if p.get("shared_quantity") or not p.get("variants"):
-        if str(actual.get("quantity"))!=str(p["quantity"]):raise ValueError("Listing quantity mismatch")
-    for internal,public in (("_return_policy_id","return_policy_id"),("_shop_section_id","shop_section_id")):
-        if p.get(internal) and str(actual.get(public))!=str(p[internal]):raise ValueError("Listing verification mismatch: "+public)
-def normalize_materials(raw):
-    """Etsy materials allow Unicode letters, decimal digits and spaces.
-    Normalize only dash punctuation and whitespace; reject other symbols so material facts are not silently changed.
-    The comma is the list delimiter, not part of a material name.
-    """
-    if not isinstance(raw,str):raise ValueError("Materials must be a comma-separated text list")
-    out=[]
-    for entry in raw.split(","):
-        value=unicodedata.normalize("NFC",entry).strip()
-        if not value:continue
-        value="".join(" " if unicodedata.category(c)=="Pd" or c.isspace() else c for c in value)
-        value=" ".join(value.split())
-        if not value or any(c!=" " and not (unicodedata.category(c).startswith("L") or unicodedata.category(c)=="Nd") for c in value):
-            invalid=" ".join(sorted({f"U+{ord(c):04X}" for c in value if c!=" " and not (unicodedata.category(c).startswith("L") or unicodedata.category(c)=="Nd")}))
-            raise ValueError("Invalid Etsy material '"+entry.strip()[:80]+"'. Use letters, numbers and spaces; separate materials by commas. Unsupported characters: "+(invalid or "empty material"))
-        out.append(value)
-    return out
-# Etsy's published character rules. tests/listing-rules.json checks that the panel (extension/logic.mjs) applies the same ones.
-def title_problem(title):
-    if any(not (unicodedata.category(c)[0] in "LP" or unicodedata.category(c) in ("Nd","Sm","Zs") or c in "™©®") for c in title):return "The title contains a character Etsy does not allow"
-    repeated=[c for c in "%:&+" if title.count(c)>1]
-    return "Etsy allows "+" ".join(repeated)+" only once in a title" if repeated else ""
-def valid_tag(tag):
-    return isinstance(tag,str) and 1<=len(tag.strip())<=20 and all(unicodedata.category(c)[0]=="L" or unicodedata.category(c) in ("Nd","Zs") or c in "-'™©®" for c in tag)
 # The panel stores one value for "2020 or later". Etsy renames it every year, so the current name is read from Etsy's published API description.
 RECENT_WHEN_MADE="2020_2026"
 WHEN_MADE_CACHE={"value":"","read":0}
@@ -542,6 +354,9 @@ def validate(p):
         if not str(p.get(k,"")).isdigit() or int(p[k])<1:raise ValueError("Positive "+k+" required")
     for k,_,label in SHOP_CHOICES:
         if p.get(k) and not str(p[k]).isdigit():raise ValueError(label+" must be a numeric ID")
+    for k,label in (("gpsr_manufacturer","Manufacturer"),("gpsr_responsible","EU responsible person")):
+        if p.get(k) and not re.fullmatch(r"seller|[1-9]\d*",str(p[k])):raise ValueError(label+" must be your shop or a record saved in Etsy")
+    if not isinstance(p.get("gpsr_safety_warnings") or "",str) or len(p.get("gpsr_safety_warnings") or "")>5000:raise ValueError("Safety warnings must be at most 5,000 characters")
     if int(p["quantity"])>999:raise ValueError("Listing quantity must be 1-999; enter stock, not price")
     if not 0<float(p.get("price",0))<1e8:raise ValueError("Verified positive listing price required")
     if p.get("who_made") not in ("i_did","collective") or not p.get("when_made"):raise ValueError("Confirm production method. Listings requiring a production partner are not yet supported.")
@@ -553,7 +368,7 @@ def validate(p):
 def preflight(p):
     """Read-only verification of chosen category and actual shop profiles."""
     shop=shopid()
-    tree=get("seller-taxonomy/nodes")
+    tree=category_data("seller-taxonomy/nodes")
     def find(rows,parents=()):
         for node in rows:
             path=parents+(str(node.get("name","")),)
@@ -580,18 +395,23 @@ def check_draft(lid):
     if str(lid)==REFERENCE_ID:raise ValueError("Reference listing is permanently read-only")
     d=get("listings/"+str(lid))
     if d.get("state")!="draft" or str(d.get("shop_id"))!=shopid():raise ValueError("Write blocked: target is not a draft belonging to your shop")
+    CHECKED.clear();CHECKED[str(lid)]=time.monotonic()
     return d
+# Photos and attributes are written one right after another, so one check covers the writes of the next 20 seconds.
+CHECKED={}
+def writable(lid):
+    if time.monotonic()-CHECKED.get(str(lid),-60)>20:check_draft(lid)
 def create_body(p):
     # Deliberate field allowlist. There is no state, activation, updateListing or publishing operation.
     body={k:p[k] for k in ("quantity","price","who_made","when_made","taxonomy_id","shipping_profile_id","readiness_state_id","title","description","tags")}
     body.update(materials=normalize_materials(p.get("materials","")),type="physical",is_supply="false",should_auto_renew="false")
     if p.get("_return_policy_id"):body["return_policy_id"]=p["_return_policy_id"]
     if p.get("_shop_section_id"):body["shop_section_id"]=p["_shop_section_id"]
-    return body
+    return {**body,**p.get("_safety",{})}
 def create(p):
     return form(BASE+"shops/"+shopid()+"/listings","POST",create_body(p),auth())
 def image_write(lid,im,rank):
-    check_draft(lid);raw=raw_image(im);boundary=secrets.token_hex(20);suffix={"image/jpeg":".jpg","image/png":".png","image/webp":".webp"}[im["mime"]]
+    writable(lid);raw=raw_image(im);boundary=secrets.token_hex(20);suffix={"image/jpeg":".jpg","image/png":".png","image/webp":".webp"}[im["mime"]]
     alt=" ".join(str(im.get("alt") or "").split())
     b=("--"+boundary+'\r\nContent-Disposition: form-data; name="rank"\r\n\r\n'+str(rank)+"\r\n--"+boundary+("\r\nContent-Disposition: form-data; name=\"alt_text\"\r\n\r\n"+alt+"\r\n--"+boundary if alt else "")+'\r\nContent-Disposition: form-data; name="image"; filename="product'+suffix+'"\r\nContent-Type: '+im["mime"]+"\r\n\r\n").encode()+raw+("\r\n--"+boundary+"--\r\n").encode()
     return request(BASE+"shops/"+shopid()+"/listings/"+str(lid)+"/images","POST",b,{**auth(),"Content-Type":"multipart/form-data; boundary="+boundary})
@@ -616,7 +436,7 @@ def prepare(p,step=lambda text:None):
     # Do not allow client-provided internal payload keys to bypass these checks.
     p={k:v for k,v in p.items() if not k.startswith("_")}
     p["when_made"]=current_when_made(p["when_made"])
-    apply_shop_choices(p)
+    apply_shop_choices(p);apply_safety(p)
     if p.get("auto_attributes") and p.get("category") in JEWELRY_CATEGORIES:
         step("Matching verified Etsy category attributes")
         p["_attributes"]=taxonomy_attributes(p)
@@ -628,14 +448,14 @@ def submit(p):
     # Wrong settings are reported now, before a job exists.
     target=shopid();prepare(p);p={**p,"target_shop_id":target}
     id=secrets.token_hex(12)
-    with db() as c:c.execute("INSERT INTO drafts VALUES(?,?,?,?,?,?,?,?)",(id,p["sku"],"queued",json.dumps(media_save(p)),None,"","Queued",time.time()))
+    with MEDIA_LOCK,db() as c:c.execute("INSERT INTO drafts VALUES(?,?,?,?,?,?,?,?)",(id,p["sku"],"queued",json.dumps(media_save(p)),None,"","Queued",time.time()))
     return row(id)
 def retry_rejected(id,p):
     # Only a specific previous create rejection with no returned listing ID, or a
     # job blocked before any external write. All other uncertain states stay locked.
     if p.pop("confirmed_no_draft",False) is not True:raise ValueError("Confirm manually that no corresponding Etsy draft exists")
     validate(p);target=shopid();prepare(p)
-    with db() as c:
+    with MEDIA_LOCK,db() as c:
         old=c.execute("SELECT status,sku,listing_id,progress,error,request FROM drafts WHERE id=?",(id,)).fetchone()
         if not old:raise ValueError("Draft job not found")
         eligible=old["status"]=="blocked" or (old["status"]=="uncertain" and old["progress"]=="Failed at: Creating Etsy draft" and "Etsy HTTP 400" in old["error"])
@@ -743,8 +563,11 @@ def process(id):
         if lengths(p):
             questions=get("listings/"+lid+"/personalization").get("personalization_questions",[])
             if not any(q.get("question_text")=="Bracelet Length" and q.get("required") and [o.get("label") for o in q.get("options",[])]==lengths(p) for q in questions):raise ValueError("Bracelet length verification mismatch")
-        if p.get("_attribute_gaps"):
-            edit(id,status="created",progress="Draft saved; attribute review needed",error="Check these attributes in Etsy: "+"; ".join(p["_attribute_gaps"])[:850]+". Existing draft retained; do not retry creation.")
+        gaps,safety=p.get("_attribute_gaps"),safety_gaps(actual,p)
+        if gaps or safety:
+            todo=["Check these attributes in Etsy: "+"; ".join(gaps)[:850]] if gaps else []
+            if safety:todo.append("Check the EU product safety fields in Etsy: "+", ".join(safety))
+            edit(id,status="created",progress="Draft saved; "+("attribute" if gaps else "product safety")+" review needed",error=". ".join(todo)+". Existing draft retained; do not retry creation.")
         else:edit(id,status="created",progress="Verified Etsy draft",error="")
     except Exception as e:
         phase=row(id)["progress"]
@@ -765,8 +588,8 @@ def cloud_backup_save(j):
     if product.get("video"):raw_video(product["video"])
     # This is an inert snapshot; no incoming backup can enqueue a draft.
     stored={k:j[k] for k in ("id","product","result","details","target","etsyDetails","etsyJob","created","updated","status","error","usage","generationMode","skuNorm") if k in j}
-    stored["product"]=media_save(product)
-    with db() as c:
+    with MEDIA_LOCK,db() as c:
+        stored["product"]=media_save(product)
         old=c.execute("SELECT id FROM cloud_backups WHERE sku=?",(sku,)).fetchone()
         if old and old["id"]!=id:raise ValueError("Another backup already uses this SKU; nothing replaced")
         c.execute("INSERT INTO cloud_backups VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,updated=excluded.updated",(id,sku,json.dumps(stored),time.time()))
@@ -790,12 +613,54 @@ def migrate_job(r):
     progress=str(r.get("progress", ""));error=str(r.get("error", ""))
     if status in ("queued","writing"):
         status="uncertain";progress="Imported interrupted job";error="Review Etsy draft history manually; this migration never queues work."
+    if p.get("cleaned"):
+        # The older backend already removed these photos. Only the history moves.
+        with db() as c:c.execute("INSERT INTO drafts VALUES(?,?,?,?,?,?,?,?)",(id,sku,status if status in ("created","blocked") else "uncertain",json.dumps(p),lid,error[:1200],progress[:200],float(r["created"])))
+        return {"imported":id}
     # Bound media before writing to the private bucket; historical payload need not meet new Etsy rules.
     if len(p.get("images",[]))>20 or sum(len(raw_image(i)) for i in p.get("images",[]))>30*1024*1024:raise ValueError("Invalid historical media")
     if p.get("video"):raw_video(p["video"])
-    stored=media_save(p)
-    with db() as c:c.execute("INSERT INTO drafts VALUES(?,?,?,?,?,?,?,?)",(id,sku,status,json.dumps(stored),lid,error[:1200],progress[:200],float(r["created"])))
+    with MEDIA_LOCK,db() as c:c.execute("INSERT INTO drafts VALUES(?,?,?,?,?,?,?,?)",(id,sku,status,json.dumps(media_save(p)),lid,error[:1200],progress[:200],float(r["created"])))
     return {"imported":id}
+CLEAN_DAYS=30
+def clean_up(confirm=False):
+    """Removes the photos of drafts finished more than 30 days ago. History, SKU protection, backups and Etsy are not touched.
+    Without confirm it only counts."""
+    now=time.time();jobs=0;size=0;files=0
+    with MEDIA_LOCK:
+        with db() as c:ids=[r[0] for r in c.execute("SELECT id FROM drafts WHERE status IN ('created','released') AND created<?",(now-CLEAN_DAYS*86400,))]
+        used=set();old=set()
+        for id in ids:
+            with db() as c:p=json.loads(c.execute("SELECT request FROM drafts WHERE id=?",(id,)).fetchone()[0])
+            if p.get("cleaned"):continue
+            media=[*p.get("images",[]),*([p["video"]] if p.get("video") else [])];jobs+=1;old.add(id)
+            size+=sum(len(m.get("data",""))*3//4 for m in media)
+            if confirm:
+                for m in media:m.pop("data",None);m.pop("_media_sha256",None)
+                p["cleaned"]=True
+                with db() as c:c.execute("UPDATE drafts SET request=? WHERE id=? AND status IN ('created','released')",(json.dumps(p),id))
+        if CLOUD:
+            with db() as c:
+                for query in ("SELECT id,request FROM drafts","SELECT id,payload FROM cloud_backups"):
+                    for r in c.execute(query):
+                        if query.endswith("drafts") and r[0] in old:continue
+                        used.update(re.findall(r'"_media_sha256": ?"([a-f0-9]{64})"',r[1]))
+            bucket=os.environ["AWS_S3_BUCKET_NAME"];token=None;loose=[]
+            while True:
+                part=BUCKET.list_objects_v2(Bucket=bucket,Prefix="era/media/",**({"ContinuationToken":token} if token else {}))
+                loose+=[(o["Key"],o["Size"]) for o in part.get("Contents",[]) if o["Key"].split("/")[-1] not in used and now-o["LastModified"].timestamp()>86400]
+                token=part.get("NextContinuationToken")
+                if not token:break
+            files=len(loose);size=sum(x[1] for x in loose)
+            if confirm:
+                for key,_ in loose:BUCKET.delete_object(Bucket=bucket,Key=key)
+    if confirm and jobs and not CLOUD:
+        # SQLite gives the space back only after this.
+        c=sqlite3.connect(DB,timeout=15,isolation_level=None)
+        try:c.execute("VACUUM")
+        except sqlite3.OperationalError:pass
+        finally:c.close()
+    return {"jobs":jobs,"files":files,"bytes":size,"done":confirm}
 class H(BaseHTTPRequestHandler):
     def log_message(self,*a):pass
     def origin(self):
@@ -841,11 +706,13 @@ class H(BaseHTTPRequestHandler):
                         if len(json.dumps(settings))>256*1024:raise ValueError("Settings backup too large")
                         c.execute("INSERT INTO cloud_settings VALUES(1,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload",(json.dumps(settings),));return self.out(200,{"saved":True})
                     r=c.execute("SELECT payload FROM cloud_settings WHERE id=1").fetchone();return self.out(200,json.loads(r[0]) if r else {})
-            if method=="GET" and path=="/taxonomy":return self.out(200,get("seller-taxonomy/nodes"))
+            if method=="GET" and path=="/taxonomy":return self.out(200,category_data("seller-taxonomy/nodes"))
             if method=="GET" and path=="/shipping":return self.out(200,get("shops/"+shopid()+"/shipping-profiles"))
             if method=="GET" and path=="/processing":return self.out(200,get("shops/"+shopid()+"/readiness-state-definitions"))
             if method=="GET" and path=="/return-policies":return self.out(200,get("shops/"+shopid()+"/policies/return"))
+            if method=="GET" and path=="/economic-operators":return self.out(200,{"results":operators()})
             if method=="GET" and path=="/sections":return self.out(200,get("shops/"+shopid()+"/sections"))
+            if method=="POST" and path=="/cleanup":return self.out(200,clean_up(p.get("confirm") is True))
             if method=="POST" and path=="/attributes/preview":return self.out(200,attribute_preview(p))
             if method=="POST" and path=="/drafts":return self.out(201,submit(p))
             if method=="POST" and re.fullmatch(r"/drafts/[a-f0-9]{24}/retry",path):return self.out(200,retry_rejected(path.split("/")[2],p))

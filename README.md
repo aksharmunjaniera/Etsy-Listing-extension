@@ -1,87 +1,88 @@
-# Cloud Edition 0.9.0
+# ERA Listing Studio
 
-**Templates:** save any product or New listing form as a template, or use Duplicate. SKU, photos, video, photo classification and confirmations are never copied. Cloud backup of templates needs the updated backend.
+A Chrome side panel that turns product photos and verified facts into complete Etsy listings, and a small backend that saves them in your shop as **unpublished drafts**. Nothing in this project can publish a listing. You publish in Etsy after your own check.
 
-**Faster entry:** New listing and Review share one variation builder: tick gold purities, colours, other metals and sizes, and enter one price per purity. Usual sizes are remembered per category. Typed rows are under Advanced. Products and templates made with the former six-material switch still open. **Fill from photos and notes** asks Gemini for suggestions that you accept one by one; it never suggests weight, purity, origin or certificates that your notes do not state. An unfinished New listing form is kept in this browser and offered on Overview. One template per category can be the default for new listings.
+- **Extension** (`extension/`): product entry, text from Gemini, review, folder queue. Products and photos are stored in this Chrome profile.
+- **Backend** (`backend/`): signs in to Etsy, checks every setting, writes the draft and reads it back. It runs on Railway or on your own computer.
 
-**Better listings:** in Review, New title, New description and New tags each replace only that part, with Undo. They send text only, no photos. Tags are chips with a length counter; the list can still be edited as text. Every photo has an alt text: Gemini writes it for the first three photos, the others get a plain text from the product name, and each one can be edited. Sending alt text to Etsy needs the updated backend. Anklets and Jewelry sets are own categories. When the product name or title names another category, Review asks you to confirm the category once instead of blocking the draft. Settings, AI, Advanced offers a list of Gemini models and a Medium photo detail; the default stays unchanged.
+## Install
 
-**Review and Settings:** Review shows photos, text, price and variations, then Etsy settings. Finished sections start closed, and a fixed bar names the next open point and holds Create Etsy Draft. Local test, copy, export and diagnostics are under Advanced tools. Settings has four groups, one Save button, a setup checklist and one table for all category matches; suggested matches fill only blank fields and are stored only when you save.
+1. Open `chrome://extensions`, turn on Developer mode, click **Load unpacked** and choose the `extension` folder.
+2. Set up the backend. For Railway follow [CLOUD_SETUP.md](CLOUD_SETUP.md). For your own computer:
+   1. Install Python 3 and copy `backend/config.example.json` to `backend/config.json`.
+   2. Enter the keystring and shared secret of your Etsy app and the callback address. The address is shown in the panel under Settings, Etsy, Advanced. Register exactly the same address in your Etsy app. Optionally enter your shop ID.
+   3. Start `START.bat` and keep the window open. It shows the local access key.
+3. In the panel open **Settings** and follow the setup list: connect the backend with its access key, authorize the Etsy shop, add your Gemini key, choose the shop defaults and match your categories.
 
-**Return policy and shop section:** Settings loads both from Etsy. Save one default return policy and one section per category; both can be changed in Review and are checked against the shop before a draft is created. This replaces the bracelet reference import described in the historical notes below, and needs the updated backend.
+The Gemini key and the access key are kept until Chrome closes. The Etsy app credentials never enter the extension. Do not share `config.json`, keys or the contents of `backend/data`.
 
-**Categories and variations:** Bangles and Chains are supported, and Etsy attributes are matched for every jewellery category. **Preview Etsy attributes** and the wider matching need the updated backend.
+## Create one listing
 
-**Names and deletion:** once Etsy is connected, category and profile fields show names instead of IDs. **Delete** removes only the local product; Etsy drafts, backend history and cloud backups stay, and a backed-up SKU cannot be backed up again under a new record.
+1. **New listing:** start from a template if you have one. Add photos, SKU, name and verified specifications. Tick metals and sizes, and enter one price per gold purity. **Fill from photos and notes** suggests entries, and you accept each one.
+2. **Generate listing for review:** Gemini receives the facts and up to three resized photos.
+3. **Review:** read the text and work through the open points that the bar at the bottom names. Mark at least one genuine, unedited photo. Title, description and tags can each be written again on their own.
+4. **Create Etsy Draft:** the backend checks the category, profiles, return policy and section in your shop, creates the draft, adds photos, video, variations and attributes, and compares the result with your data. Points that Etsy has no matching value for are listed for you to complete there.
 
-See CLOUD_SETUP.md for Railway deployment and safe data migration. Local mode remains supported. The following historical notes describe earlier versions.
+Templates and **Duplicate** keep category, facts, prices and settings. They never copy SKU, photos, photo types or confirmations. One template per category can be the default.
 
-# ERA Listing Studio 0.7.1 — actual Etsy drafts
+## Many products at once
 
-This is the first official seller-app integration. It has been tested locally with mocked Etsy responses, not against your live shop. No publish operation is implemented.
+1. Put each product in its own folder inside one parent folder. The folder name is the SKU. Add up to 20 photos and, if you like, one MP4.
+2. Open **Folders**, choose the parent folder and a template.
+3. Optional: add a CSV with what differs per product. **Download CSV with these SKUs** gives you a file to fill in.
 
-## One-time installation (Windows)
-1. Extract the ZIP. In Chrome open chrome://extensions, turn on Developer mode, then Load unpacked and choose the extension folder. If preserving older local records, back them up and replace the files in the existing unpacked extension folder, then reload it. Do not remove the old extension first.
-2. Open Settings in the side panel. Copy the exact OAuth callback URI displayed there. Register that URI in your approved Etsy seller app settings at https://www.etsy.com/developers/your-apps . If the portal will not accept that URI, stop and contact Etsy developer support.
-3. Copy backend/config.example.json to backend/config.json. Enter the approved app keystring, shared secret, and the exact callback URI in that local file. Optionally enter your own Etsy shop ID as a string. Do not send the file or keys in chat. Keep it private.
-4. Double-click START.bat. Python 3 is required. Keep the console running. Copy the displayed **local access key** into Settings > Official Etsy connection and click Connect local backend. This is not your Etsy key.
-5. Click Authorize Etsy shop and grant access for your own shop. Verify the returned shop name and currency. Authorization requests listings_r, listings_w, shops_r, and uses PKCE. Reauthorize after restarting the backend.
-6. Load and select your existing Etsy shipping and processing profiles and map each ERA category to its precise Etsy taxonomy. Save defaults. Use the exact verified when-made value; made_to_order is appropriate only when true. Listings requiring production partners are not currently supported.
-7. Set verified quantity/price defaults (keep price blank if variable); in AI settings use Gemini and your own Gemini key if desired, with consent. Only user-provided facts and up to three resized photos go to Gemini, not data fetched from Etsy.
+| Column | Use |
+|---|---|
+| `sku` | Required. Same as the folder name. |
+| `name`, `category`, `price`, `quantity`, `materials`, `template` | Replace the value of the template. |
+| `facts` | Added after the facts of the template. |
+| `14K`, `18K`, `Platinum`, … | Price of a metal that the template offers. |
 
-## Create an actual draft
-Add or drop product photos (large ones are resized), use **Mark as genuine photo** only on real unedited photographs, and classify honestly, including at least one genuine unedited photo. Add SKU, name, verified product facts, materials and verified price/stock. Click **Generate listing for review**. Review the generated content, edit variants and check the Etsy settings. Confirm eligibility and accuracy, then click **Create Etsy Draft** to submit one unpublished draft. Generation and local tests never submit to Etsy.
+4. Problems are shown below each folder before anything starts. **Generate** then saves the ticked products and writes their listings one after another. You can keep working or stop. Waiting products stay in the list when the panel is closed, and **Continue** resumes them. Three failures in a row stop the queue.
+5. Open the first product and use **Next to review**. A photo is never marked as genuine automatically, and no draft is created without your confirmation.
 
-## Reliability and limits
-The local queue stores product data/photos in backend/data/drafts.sqlite and prevents a second submitted job for the same SKU. It does not deduplicate existing listings created outside this tool. If a write fails or is interrupted, inspect the actual Etsy draft and history before trying any new job. No automatic retry for ambiguous writes. Use one Chrome profile/extension and one backend process. All credentials remain on your machine; tokens are retained in backend RAM. No automatic publishing or deleting. The API does not offer a draft-only write scope, so the implementation restricts its own routes. Category-specific attributes are suggestions only for now; custom variants and production eligibility must be confirmed manually. Etsy API response compatibility, shop authorization, image acceptance, and all live writes require a first controlled single-product test. Do not modify generated data after submitting a job; edit the draft in Etsy.
+## EU product safety
 
-Official references: https://developers.etsy.com/documentation/tutorials/listings/ and https://developers.etsy.com/documentation/essentials/authentication/
+Settings, Etsy, **EU product safety** stores the manufacturer, the EU responsible person and safety warnings as defaults. All three can be changed per product. Create the manufacturer and responsible person records in Etsy first; the panel reads only their name and country. The shop itself is allowed as responsible person only when its legal address is in the EU. Production partners are not supported.
 
-## 0.7.1 correction
-Updates Etsy form array serialization (comma-separated tags/materials), displays redacted validation detail and failing write phase, and disables duplicate OAuth clicks. Stop the old backend before updating. Replace only program files in the existing directories; keep backend/config.json and backend/data intact and reload the same unpacked extension. Previous uncertain jobs remain blocked: check Shop Manager > Listings > Drafts and actual draft history for a listing ID. The old error response cannot be reconstructed. Do not clear the database or change SKU to circumvent duplicate protection. Contact support with the failed stage and redacted API detail from a new, distinct genuine product test.
+## When something goes wrong
 
-## 0.7.2 update
-The user diagnostic identified Accessories (non-leaf taxonomy ID 1) and an inconsistent ready_to_ship processing profile for a made_to_order item. Correct the actual product category using Load Etsy categories; the menu shows specific leaf categories and filters jewelry for the jewelry menu. In Etsy Shop Manager create a Made to Order processing profile only if the actual item is made to order, or set the accurate When Made if it is ready to ship. Load profiles, choose and save the correct mapping for each product class. Before any write, the service verifies taxonomy leaf, jewelry branch, shipping profile and matching readiness state.
-For previously rejected jobs with no listing ID, check Etsy Shop Manager for that exact product. Open Review, Apply saved Etsy settings, confirm the details, then click Retry rejected Etsy draft and explicitly confirm no draft exists. The same backend job is requeued; no arbitrary retries of partial, timed-out or successful writes. Do not change SKU, delete the database, or install in a new path. Retain config.json and backend/data when replacing program files and reload the same unpacked extension.
+- **A draft stops halfway:** open the product and click **Resume draft**. It continues on the same Etsy listing and adds only what is missing. If the draft was changed in Etsy, it stops without writing.
+- **Etsy rejected the draft:** correct the named setting, make sure that Etsy has no draft for the product, then click **Retry rejected draft**.
+- **You deleted a draft in Etsy:** click **Draft deleted in Etsy? Free this SKU**. The backend frees the SKU only when Etsy no longer has the listing.
+- The **Error center** lists open points and recent errors. **Copy Etsy request diagnostics** under Advanced tools contains no keys or photos.
 
-## 0.7.3 update
-When Made uses a limited dropdown for modern ERA products (Made to Order, 2020 or later, 2010–2019); the actual state must match the product facts and processing profile. Etsy renames the "2020 or later" value every year; the backend reads the current name from Etsy's published API description. Select the correct product category, correct the source details, remove mismatched carat photos and add genuine matching photos. Use Save corrected source and regenerate. Category mismatches and explicit filename-vs-SKU carat mismatches are conservatively blocked before creating actual drafts. Copy Etsy request diagnostics reports the recorded payload fields without description, photo data, or credentials. For future Etsy responses, the backend now captures bounded redacted error details, response size, content type and available trace ID. A previously discarded raw response cannot be recovered. No claim of live HTTP 400 resolution; contact Etsy developer support with the sanitized report if their API continues rejecting an accurate listing. Do not retry if a matching Etsy draft exists.
+One SKU can have only one draft job. This does not detect listings that were created outside this tool.
 
-## 0.7.4
-The previous live attempt returned HTTP 400 with 113 bytes of application/json. This version captures the full bounded, redacted JSON structure for rejected create-draft requests, including unknown error field names and gzip/deflate decoding. Previous discarded error bytes cannot be recovered. Use Copy Etsy request diagnostics on the EXISTING rejected job before retrying; share that output for inspection. Do not retry if a matching draft exists. HTTP 400 root cause is not yet verified.
+## Data, backup and clean-up
 
-## 0.7.5 confirmed materials fix
-Etsy rejected /materials with invalid_characters for Gold, lab-grown diamond. The current schema allows letters, decimal numbers and spaces in each material. The server converts dashes to spaces in material values before encoding, so lab-grown diamond becomes lab grown diamond. The original product data, title, tags and description are not altered. Other unsupported punctuation is blocked with a clear local validation message rather than silently changing meaning. Existing failed jobs can use the same SKU and Retry rejected Etsy draft after confirming that Etsy has no matching draft. Keep config.json and backend/data. Local mocked tests verified the outgoing material value; actual Etsy draft still requires live verification.
+- Products live in this Chrome profile. Removing the extension deletes them, so back up first.
+- **Settings, Backup** stores products, photos, templates and defaults in your private Railway storage. It runs only when you click it. Restore adds missing products and never replaces an existing one.
+- **Clean up stored photos** removes the backend's copy of photos from drafts that were created more than 30 days ago. It shows the amount and asks first. Products in the browser, backups, draft history and Etsy are not affected.
 
+## Update
 
-## 0.8.0 ERA master template — listing 4646882900
-Update in place: stop old START.bat, back up the old installed folder and backend/data; replace the extension and backend program files in their ORIGINAL locations, keeping backend/config.json and backend/data unchanged; then reload the existing unpacked Chrome extension (do not remove it) and restart START.bat. Use the displayed local key, reconnect and authorize Etsy. This preserves the extension ID and old job records when you keep the same folder.
+Replace the files in the same folders or run `git pull`, then click **Reload** at `chrome://extensions`. Never remove the extension to update it. Keep `backend/config.json` and `backend/data`. Railway deploys the backend by itself when `main` changes; a local backend must be restarted. Update the backend before the extension.
 
-1. Settings > Import reference settings: read-only, verifies connected-shop ownership; imports the Wedding Bracelets taxonomy ID, shipping/processing IDs, return policy and supported attribute options. Verify the profiles apply, and separately select truthful Who made / When made values; reference production classification is not copied. Other jewellery categories need a saved leaf taxonomy mapping once in Settings. The section is matched by category when a matching shop section exists.
-2. New listing: use verified SKU, facts, material, images, and optional MP4 video up to 15 MB. Classify each photo accurately; use Suggest ERA photo order only if filenames identify the colour and photo type, and review the order (not a photo classifier). Select the six-material template only if all six are genuinely offered; enter actual 14K and 18K prices and shared quantity (template default 10), not reference prices. Existing review jobs can Build six variants with actual prices without re-generating content. SKU suffix replacement removes only an existing -14K/18K-YG/RG/WG suffix. Enter actual bracelet lengths separated by commas; creates a required dropdown, not an inventory variation.
-3. Optional: check reference attributes ONLY if all shown supported attributes are accurate for the exact same bracelet category. These are a subset of the actual reference properties with Etsy value IDs; recipient and occasion are deliberately not copied. The reference snapshot must still match before any Etsy write. For other categories, AI attribute suggestions are shown for manual entry, not copied blindly. The API writes the verified same-category attributes, then reads them back.
-4. Start with Actual Etsy draft (API), auto-create enabled and explicit eligibility confirmation, or review first. Gemini sees only your facts and up to three resized images. No reference content is sent to Gemini. The draft is created, photos uploaded in order, optional MP4 uploaded, inventory applied, matching reference attributes and required length options added, then draft state and key outputs verified. No publish or deletion operation; listing 4646882900 is permanently blocked as a write target. Quantity/price verification also checks shared-quantity mode. Manual renewal remains the safe default.
-5. Check final draft manually in Etsy for production method/tools, AI disclosures, thumbnail crop, recipient/occasion and compliance (GPSR, ECGT, customs) and unsupported fields. No unsupported browser automation. Automatic exact taxonomy selection for categories without a saved mapping and general dynamic property mapping are not included in this build.
+## Check in Etsy before publishing
 
-The local mock tests exercise six variants, shared quantity, correct price/SKU, optional video, same-shop reference settings, personalization and attributes, invalid reference writes, and old draft safety tests. Local simulator remains separate; no live Etsy call was made during this build. Etsy may reject media or return different schema/values, so do a controlled one-product real draft test before batch use. Check actual drafts for uncertain jobs before retrying; existing jobs with confirmed listing IDs remain protected from duplicate creation.
+Production method and tools, recipient and occasion, disclosure of AI images, thumbnail crop, legal, safety and customs fields, and every attribute the panel listed. Renewal is set to manual.
 
+## Development
 
-## 0.8.1 — reference import HTTP 404 fix
-Corrected getListingProperties to GET /v3/application/shops/{shop_id}/listings/{listing_id}/properties for the reference import and for verifying attributes on new drafts. The earlier unscoped collection URL could return Resource not found. Import failures now identify which read failed (listing metadata, inventory, shop listing attributes), without exposing credentials. No Etsy write is performed during import.
+No build step and no packages are needed for the panel.
 
-Reference attributes are now optional and the checkbox is enabled only for a nonempty imported reference with the exact matching bracelet taxonomy. For rings, earrings, necklaces, pendants and different categories, the control is hidden and unchecked; bracelet length is unavailable for non-bracelets. Six-material variations and photo uploads work independently of reference import. Matching bracelet drafts can still use the reference policy and section; other categories use normal saved Etsy settings rather than copying bracelet policies/attributes. Choose their own leaf taxonomy and configure policies in Etsy if needed. Explicit confirmations and genuine product photo remain mandatory for actual draft creation. Existing error history is not automatically deleted.
+| Files | Content |
+|---|---|
+| `extension/app.mjs` | Entry point. Loads one module per feature: `home`, `newlisting`, `folders`, `queue`, `generate`, `review`, `reviewstate`, `drafts`, `shop`, `settings`, `backup`, `media`, `errorbar`, `pages`. `ui.mjs` holds the shared state and imports no feature. |
+| `extension/jobs.mjs`, `logic.mjs`, `variants.mjs`, `presets.mjs`, `categories.mjs`, `photos.mjs`, `video.mjs`, … | Rules without page access, covered by unit tests. |
+| `backend/server.py` | Requests, job queue, storage and Etsy calls. |
+| `backend/era_attributes.py`, `backend/era_listing.py` | Attribute matching, text rules and draft comparison. No requests. |
 
-Update in place: stop the previous backend and replace both backend and extension code in their existing folders, keeping backend/config.json and backend/data. Restart START.bat and reload the extension (do not remove it). Reauthorize your shop as needed. If making a bracelet with matching attributes, click Settings > Import reference settings again. If a read still fails, share the new stage-specific diagnostic and do not modify the reference. For nonmatching products leave reference import unused and select the proper category and Etsy profiles. Check Etsy draft history before retrying any previously submitted job. In this build 15 local automated tests passed, including strict shop-scoped reference route and mismatched-category nonuse. Live Etsy validation is not performed.
+```
+node --test tests/*.test.mjs
+python -m unittest discover -s tests -p "*_test.py"
+node tests/browser-smoke.mjs
+```
 
-## 0.8.2 — master comparison improvements
-The target draft 4647580617 was manually corrected in Etsy; this update changes future extension drafts, not existing listings. The description uses plain text, a category heading and bullet points. Gemini receives verified material variants and length options. Product attributes for bracelets are now derived independently from verified product facts and offered material variants and matched against Etsy's live taxonomy property IDs. Missing/unsupported values remain blank; never copy reference product details. If Etsy refuses the taxonomy read, the job stops before creating a draft. The optional reference properties 404 no longer blocks importing reference metadata. Keep production tools, compliance, media provenance, numeric dimensions, and other unverified or unsupported fields for manual review. Photo ordering uses filenames and classifications, not visual provenance verification. Use the existing installation folder, reload the existing extension and restart the backend; keep config.json and data. Live API attributes require controlled testing; only mocked tests run here.
-
-## 0.8.3 — verified draft comparison and inventory/attribute integrity
-Read-only comparison 4647582828 vs 4646882900 confirmed six Material rows, correct 14K/18K tier prices, separate SKUs, shared quantity 10 and same processing, return and section settings already worked. Generated structured attributes were blank; the older mapper used fixed property IDs and silently accepted an empty match. This version matches current taxonomy names/display names, uses returned property/value IDs, records missing verified values and does not mark a draft fully API-verified when expected fields are unmapped. Numeric dimensions are supported only where Etsy exposes a matching numeric value and scale; otherwise the gap is reported. Explicitly supply known facts (e.g. solid gold, lab grown diamond, box clasp, fixed length, Style: Minimalist; Occasion: Anniversary; Recipient: Women only if true). Add accurate length options. The reference is read-only; do not copy grades, carats, certificates, recipient groups or production declarations.
-
-Select the six-material template if all six options are actually offered, enter 14K and 18K prices and shared quantity (1–999). Prices entered with template unchecked are blocked rather than ignored. In Review select the template to rebuild the six rows from the prices on save; custom variants remain possible with the template unchecked. Inventory is written with the official JSON endpoint and read back with max_variations_supported=3. The verifier checks rows, property names/options, SKUs, prices, quantities, visibility, processing ID and vary-on-property flags for every listing; read back title, description, tags, materials, taxonomy, shipping, renewal and applicable policies and photo ranks. If a draft already has an ID, do not repeat creation. Check the error center and Copy Etsy request diagnostics for expected, matched and unmapped attributes. Old draft history remains unchanged. Auto-order promotes the photo classified genuine by the seller; it does not verify authenticity. Disable auto-order to preserve manual sequencing.
-
-Before any manual publish, review Etsy-only production process/tools, AI photo disclosures, compliance, customs and unsupported attributes; no undocumented endpoints or publishing. A mocked regression test is not a live API verification. Update in place, keep backend/config.json and backend/data, restart backend and reload the existing Chrome extension, reauthorize and import reference settings again if needed.
-
-## Unfinished drafts
-Category, shipping and processing settings are checked with Etsy before a draft job is queued. Safe requests are repeated after a short Etsy outage. If a draft still stops halfway, open the product and click Resume draft: it continues on the same Etsy listing, adds only what is missing, and stops without writing if the draft was changed in Etsy. If you deleted a draft in Etsy, click "Draft deleted in Etsy? Free this SKU"; the backend frees the SKU only when Etsy no longer has the listing.
+The first two run on GitHub for every push. The third needs Microsoft Edge on Windows. No test contacts Etsy or Gemini. A new backend file must also be added to the `Dockerfile`.

@@ -8,7 +8,7 @@ import {categoryConflict} from "../extension/etsy.mjs";
 import {suggestMatch} from "../extension/etsynames.mjs";
 import {standardDescription} from "../extension/template.mjs";
 test("every category is accepted by the panel and the backend",()=>{
-  const server=readFileSync(new URL("../backend/server.py",import.meta.url),"utf8");
+  const server=readFileSync(new URL("../backend/era_attributes.py",import.meta.url),"utf8");
   for(const name of categoryNames){
     assert.equal(productIssues({category:name}).some(i=>i.field==="category"),false);
     if(name!=="Other")assert.ok(server.includes('"'+name+'"'),name);

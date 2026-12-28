@@ -1,7 +1,7 @@
 import {templateDetails,parseLengths} from "./template.mjs";
 import {emptyChoices,readVariants} from "./variants.mjs";
 // Reusable listing settings. SKU, photos, video, photo classification and confirmations are never copied.
-const etsyFields=["taxonomy_id","shipping_profile_id","readiness_state_id","who_made","when_made","return_policy_id","shop_section_id"];
+const etsyFields=["taxonomy_id","shipping_profile_id","readiness_state_id","who_made","when_made","return_policy_id","shop_section_id","gpsr_manufacturer","gpsr_responsible","gpsr_safety_warnings"];
 const trim=x=>String(x??"").trim();
 export function variantSkuTemplate(variants,sku){
   const base=trim(sku).replace(/-(?:14K|18K)-(?:YG|RG|WG)$/i,"");

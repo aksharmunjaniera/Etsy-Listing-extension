@@ -1,4 +1,4 @@
-# ERA Listing Studio 0.9.0 — Railway cloud setup
+# ERA Listing Studio — Railway cloud setup
 
 **Single shop, draft only.** This version supports the existing local installation as well as a new cloud backend. Never run the old and new backends for actual Etsy writes simultaneously. Free-tier sleep/credit limits apply; this is not a guaranteed always-on service. Keep a local backup of your data.
 
@@ -27,7 +27,7 @@
 8. After verifying migrated history, make one new real draft with a distinct SKU. Check Etsy draft state, inventory, photos and attributes. Never publish via this tool.
 
 ## Storage and operational notes
-- Persistent SQLite holds listing/job data and backup metadata; the private bucket stores raw submitted photo/video bytes by SHA-256 digest, not large base64 strings. Bucket objects are reused by content address but re-uploaded on backup; no automatic garbage collection. The bucket is mandatory in cloud mode. Token and PKCE session state are encrypted at rest with ERA_TOKEN_KEY; the app secret and bucket credentials are Railway Variables, never committed. The server never logs the cloud key.
+- Persistent SQLite holds listing/job data and backup metadata; the private bucket stores raw submitted photo/video bytes by SHA-256 digest, not large base64 strings. Bucket objects are reused by content address but re-uploaded on backup. Settings > Backup > Clean up stored photos deletes objects that neither a recent draft nor a backup uses; nothing is deleted automatically. The bucket is mandatory in cloud mode. Token and PKCE session state are encrypted at rest with ERA_TOKEN_KEY; the app secret and bucket credentials are Railway Variables, never committed. The server never logs the cloud key.
 - Historical DB migration is explicit and does not touch Etsy. Old local jobs already in IndexedDB stay on the original Chrome profile; the cloud backup button is independent of migration.
 - A restart during an external write leaves an uncertain job; queued jobs are blocked and require explicit no-draft confirmation before retry. Check actual Etsy history first. No automatic retries for uncertain partial writes. If Railway sleeps or monthly limits are reached, reconnect when available; keep PC online during actual submission/monitoring until verification.
 - Railway Free resource limits and credit rules are subject to change. Monitor usage, especially large media and egress, and do not upgrade automatically. Free tier is not a production SLA. Live Railway deployment, bucket and Etsy verification require your account; local tests use mock services only.

@@ -1,4 +1,5 @@
-import base64, email, importlib.util, pathlib, shutil, tempfile, unittest
+import base64, email, importlib.util, pathlib, shutil, tempfile, unittest, sys
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"backend"))
 from unittest.mock import patch
 class CategoryTest(unittest.TestCase):
     def load(self,temp):
