@@ -1,8 +1,28 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {prepareGeneratedListing} from "../extension/ai.mjs";
 import {validateProduct,mockGenerate,cleanResult,parseVariants,verifyDraft,productIssues,draftIssues,autofillSaleDetails,localSimulationDetails} from "../extension/logic.mjs";
 const photo={name:"test.png",mime:"image/png",kind:"original",blob:new Blob(["test"],{type:"image/png"})};
 const p={sku:"ERA-25346",name:"Oval Diamond Hoop Earrings",category:"Earrings",facts:"Verified test details",materials:"Gold",images:[photo]};
+test("Gemini title repairs preserve review content and strict manual validation",()=>{
+  const raw=mockGenerate(p);
+  const prepare=title=>prepareGeneratedListing({...raw,title},p);
+  for(const missing of [undefined,"  ",null]){
+    const result=prepare(missing);
+    assert.equal(result.title,p.name);
+    assert.match(result.warnings[0],/product name/);
+    assert.deepEqual(result.tags,raw.tags);
+  }
+  const full="A".repeat(140);
+  assert.equal(prepare(full).title,full);
+  assert.equal(prepare(full+" more").title,full);
+  const shortened=prepare("A".repeat(134)+", earrings");
+  assert.equal(shortened.title,"A".repeat(134));
+  assert.match(shortened.warnings[0],/shortened/);
+  assert.equal(prepare("A".repeat(139)+"💎").title,"A".repeat(139));
+  assert.throws(()=>cleanResult({...raw,title:"  "}),/Enter a listing title/);
+  assert.throws(()=>cleanResult({...raw,title:full+"a"}),/141 characters/);
+});
 const d={confirm:true,price:"100",quantity:"2",production:"Owner made, made to order",shipping:"Verified test shipping",dimensions:"Gold purity, Metal colour",variants:"A | 14K / Yellow | 100 | 2\nB | 14K / Rose | 100 | 2"};
 test("product and image constraints",()=>{assert.equal(validateProduct(p),p);assert.throws(()=>validateProduct({...p,images:[]}));assert.throws(()=>validateProduct({...p,sku:"bad sku"}));assert.throws(()=>validateProduct({...p,images:[{...photo,kind:"fake"}]}))});
 test("mock output is not claimed as image analysis",()=>{const r=mockGenerate(p);assert.equal(r.tags.length,13);assert.match(r.observations,/not analyzed/);assert.match(r.description,/Verified test details/);assert.throws(()=>cleanResult({...r,tags:Array(13).fill("same")}));assert.throws(()=>cleanResult({...r,title:"a".repeat(141)}))});

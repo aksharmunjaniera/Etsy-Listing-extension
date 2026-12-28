@@ -1,5 +1,22 @@
 import {cleanResult,mockGenerate,parseVariants} from "./logic.mjs";
 import {standardDescription} from "./template.mjs";
+export function prepareGeneratedListing(raw,product){
+  if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("Gemini returned an invalid listing.");
+  const generated=typeof raw.title==="string"?raw.title.trim():"";
+  let title=(generated||product.name||"").trim().replace(/\s+/gu," ");
+  const notes=[];
+  if(!generated)notes.push("Gemini omitted the title. Review the product name used as the title.");
+  if(title.length>140){
+    const prefix=title.slice(0,140).replace(/[\uD800-\uDBFF]$/u,"");
+    const words=/\s/u.test(title[140])?prefix:prefix.replace(/\s+\S*$/u,"");
+    title=words.replace(/[\s,;:|/–—-]+$/u,"")||prefix;
+    notes.push("The title was shortened to fit 140 characters. Check the wording before creating a draft.");
+  }
+  const warnings=[...notes,...(Array.isArray(raw.warnings)?raw.warnings:[])];
+  const result=cleanResult({...raw,title,warnings});
+  result.description=standardDescription(result.description,product.category);
+  return cleanResult(result);
+}
 async function modelImage(image){
   const bitmap=await createImageBitmap(image.blob);
   try{
@@ -27,7 +44,5 @@ export async function generate(p,settings,signal){
   if(!resp.ok)throw Error("Gemini HTTP "+resp.status+". Check model, key, billing and quota.");
   let output=await resp.json(),raw=output.candidates?.[0]?.content?.parts?.filter(p=>!p.thought).map(p=>p.text||"").join("");
   if(!raw)throw Error("Gemini returned no content.");
-  const result=cleanResult(JSON.parse(raw));
-  result.description=standardDescription(result.description,p.category);
-  return {result:cleanResult(result),usage:output.usageMetadata||null}
+  return {result:prepareGeneratedListing(JSON.parse(raw),p),usage:output.usageMetadata||null}
 }

@@ -29,7 +29,8 @@ function normalizedResult(r={}){
 export function contentIssues(r){
   if(!r||typeof r!=="object")return [issue("title","Generate listing content first.")];
   let out=[],v=normalizedResult(r);
-  if(v.title.length<1||v.title.length>140)out.push(issue("title","Title must contain 1–140 characters."));
+  if(!v.title)out.push(issue("title","Enter a listing title before saving or creating a draft."));
+  else if(v.title.length>140)out.push(issue("title","Title is "+v.title.length+" characters. Shorten it to 140 or fewer."));
   if(v.description.length<1||v.description.length>12000)out.push(issue("description","Description must contain 1–12,000 characters."));
   if(v.tags.length!==13)out.push(issue("tags","Enter exactly 13 tags (currently "+v.tags.length+")."));
   v.tags.forEach((t,i)=>{if(!t||t.length>20)out.push(issue("tags","Tag "+(i+1)+" must contain 1–20 characters."))});

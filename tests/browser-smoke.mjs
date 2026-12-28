@@ -1,5 +1,5 @@
 import {spawn} from "node:child_process";import {mkdtemp,rm} from "node:fs/promises";import path from "node:path";import {tmpdir} from "node:os";
-const ext=path.resolve("work/ERA-SidePanel-v073/extension"),profile=await mkdtemp(path.join(tmpdir(),"era-smoke-"));
+const ext=path.resolve(import.meta.dirname,"../extension"),profile=await mkdtemp(path.join(tmpdir(),"era-smoke-"));
 const exe="C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe";
 const proc=spawn(exe,["--headless=new","--disable-gpu","--no-first-run","--disable-background-networking","--disable-sync","--remote-debugging-port=9347","--user-data-dir="+profile,"--disable-extensions-except="+ext,"--load-extension="+ext,"about:blank"],{windowsHide:true,stdio:"ignore"});
 const sleep=n=>new Promise(r=>setTimeout(r,n));
@@ -21,15 +21,41 @@ try{
  await sleep(300);
  await evaljs(`(async()=>{document.querySelector('nav [data-page="new"]').click();let f=document.getElementById("create");f.elements.sku.value="AUTO-001";f.elements.name.value="Test ring";f.elements.category.value="Rings";f.elements.facts.value="Verified test ring details";f.elements.materials.value="Gold";f.elements.saleQuantity.value="3";let c=document.createElement("canvas");c.width=10;c.height=10;let ctx=c.getContext("2d");ctx.fillStyle="gold";ctx.fillRect(0,0,10,10);let blob=await new Promise(r=>c.toBlob(r,"image/png"));let tr=new DataTransfer();tr.items.add(new File([blob],"render.png",{type:"image/png"}));let im=document.getElementById("photos");im.files=tr.files;im.dispatchEvent(new Event("change"));return true})()`);
  for(let i=0;i<20;i++){if(await evaljs("document.querySelectorAll('#photoList img').length")===1)break;await sleep(150)}
+ await evaljs(`(()=>{
+   window.draftPosts=[];
+   window.fetch=async(url,init)=>{
+     const path=new URL(url).pathname;
+     if(path==="/status")return Response.json({connected:true,shop:{shop_id:"1"}});
+     if(path==="/drafts"&&init.method==="POST")draftPosts.push(JSON.parse(init.body));
+     return Response.json({id:"mock",status:"created",listing_id:"123"});
+   };
+   document.getElementById("backendKey").value="test-only";
+   document.getElementById("backendConnect").click();
+ })()`);
+ for(let i=0;i<25;i++){if(await evaljs("document.getElementById('etsyConnection').textContent.startsWith('Etsy connected')"))break;await sleep(100)}
  await evaljs("document.getElementById('start').click()");
+ for(let i=0;i<50;i++){if(await evaljs("!document.getElementById('review').hidden && !document.getElementById('start').disabled"))break;await sleep(150)}
+ if(!await evaljs("!document.getElementById('review').hidden && !document.getElementById('liveReviewConfirm').checked && draftPosts.length===0"))throw Error("Generation must stop at review");
+ await evaljs("document.getElementById('simulate').click()");
  let simulator;for(let i=0;i<40;i++){let t=await cdp("Target.getTargets");simulator=t.targetInfos.find(x=>x.url.startsWith("chrome-extension://"+extId+"/simulator.html?job="));if(simulator)break;await sleep(250)}
- if(!simulator)throw Error("Start did not open simulator automatically");
+ if(!simulator)throw Error("Manual local test did not open simulator");
  let att=await cdp("Target.attachToTarget",{targetId:simulator.targetId,flatten:true});await sleep(1000);
  let result=await cdp("Runtime.evaluate",{expression:"document.querySelector('#notice').textContent",returnByValue:true},att.sessionId);console.log("Simulator:",result.result.value);
  if(!result.result.value.startsWith("PASS:"))throw Error("Simulator did not complete");
  let values=await evaljs(`(async()=>{let {list}=await import('./store.mjs');let j=(await list()).find(j=>j.product.sku==="AUTO-001");return {details:j.details,status:j.status,demo:j.simulation.demoFields,title:j.result.title,tags:j.result.tags.length}})()`);
  console.log("Stored listing:",values);
  if(values.status!=="simulated"||values.details.price!=="125.50"||values.details.quantity!=="3"||values.details.production!==""||values.details.shipping!==""||values.demo.join(",")!=="production,shipping"||values.tags!==13)throw Error("Autofill or test-fixture isolation failed");
+ await evaljs(`(()=>{
+   const el=id=>document.getElementById(id);
+   if(draftPosts.length)throw Error("Local test submitted to Etsy");
+   const photo=document.querySelector("#reviewPhotos select");
+   photo.value="original";photo.dispatchEvent(new Event("change"));
+   for(const [id,value] of Object.entries({liveTaxonomy:"1",liveShipping:"2",liveProcessing:"3",liveWho:"i_did",liveWhen:"made_to_order",title:"Reviewed gold ring"}))el(id).value=value;
+   el("liveReviewConfirm").checked=true;
+   el("createEtsy").click();el("createEtsy").click();
+ })()`);
+ await sleep(800);
+ if(!await evaljs("draftPosts.length===1 && draftPosts[0].title==='Reviewed gold ring' && document.getElementById('createEtsy').disabled"))throw Error("Expected one reviewed draft: "+await evaljs("document.getElementById('notice').textContent"));
  console.log("Browser smoke passed");
 }finally{socket?.close();proc.kill();await sleep(300);/* isolated temporary browser profile intentionally not recursively deleted */}
 
