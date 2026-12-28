@@ -18,17 +18,25 @@ The Gemini key and the access key are kept until Chrome closes. The Etsy app cre
 
 ## Create one listing
 
-1. **New listing:** start from a template if you have one. Add photos, SKU, name and verified specifications. Tick metals and sizes, and enter one price per gold purity. **Fill from photos and notes** suggests entries, and you accept each one.
+1. **New listing:** add the **product photos**. If you have a spec sheet, tag or screenshot of the product, add it as the **product details image**: Gemini reads SKU, name, category, metal, weights, sizes and price from it and fills the form. Check what was filled in, and complete the rest. A template is optional. Tick metals and sizes, and enter one price per gold purity. **Fill from photos and notes** suggests entries, and you accept each one.
 2. **Generate listing for review:** Gemini receives the facts and up to three resized photos.
 3. **Review:** read the text and work through the open points that the bar at the bottom names. Mark at least one genuine, unedited photo. Title, description and tags can each be written again on their own.
 4. **Create Etsy Draft:** the backend checks the category, profiles, return policy and section in your shop, creates the draft, adds photos, video, variations and attributes, and compares the result with your data. Points that Etsy has no matching value for are listed for you to complete there.
 
 Templates and **Duplicate** keep category, facts, prices and settings. They never copy SKU, photos, photo types or confirmations. One template per category can be the default.
 
+### The product details image
+
+- It is only read. It is never added to the photos, never sent to the backend or to Etsy, and not stored with the finished product. The same file is refused as a product photo.
+- A number, purity or claim that does not occur in the text of the image is not filled in. It is named below the image instead, as is anything that is hard to read.
+- What you typed yourself stays. If the image says something else, you see its value and can take it with **Use**.
+- A price labelled as cost, or in another currency than your shop, is not used. Cost, supplier and customer data never enter the listing.
+- **Remove** also clears the values that came from the image.
+
 ## Many products at once
 
-1. Put each product in its own folder inside one parent folder. The folder name is the SKU. Add up to 20 photos and, if you like, one MP4.
-2. Open **Folders**, choose the parent folder and a template.
+1. Put each product in its own folder inside one parent folder. The folder name is the SKU. Add up to 20 photos and, if you like, one MP4 and one details image named `details.jpg` (or `.png`, `.webp`; `specs` and `spec sheet` work too). An image with any other name is treated as a product photo.
+2. Open **Folders**, choose the parent folder and a template. Folders with a details image can do without a template. CSV values win over the image, and the image wins over the template. A folder stops if its image shows another SKU than the folder name.
 3. Optional: add a CSV with what differs per product. **Download CSV with these SKUs** gives you a file to fill in.
 
 | Column | Use |

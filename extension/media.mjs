@@ -3,6 +3,7 @@ import {accepted,kinds} from "./logic.mjs";
 import {MAX_ALT,altText,moveItem,preparePhotos} from "./photos.mjs";
 import {mediaOrder} from "./template.mjs";
 import {verifiedVideo} from "./video.mjs";
+import {refuseDetails} from "./details.mjs";
 import {$,el,notice,state} from "./ui.mjs";
 import {updateErrorBar} from "./errorbar.mjs";
 import {formChanged} from "./newlisting.mjs";
@@ -48,6 +49,7 @@ const resizedNote=n=>n?n+" large photo(s) resized. ":"";
 export async function addFiles(files,replace=false){
   const selected=[...files].filter(f=>accepted.has(f.type));
   if(!selected.length)throw Error("Choose supported image files.");
+  await refuseDetails(selected,state.reference?.hash);
   const {images,resized}=await preparePhotos(selected,replace?[]:state.images);
   state.images=images;photoList(state.images,$("photoList"),true);formChanged(true);updateErrorBar();
   if(resized)notice(resizedNote(resized));
@@ -56,6 +58,7 @@ $("photos").onchange=async()=>{try{await addFiles($("photos").files)}catch(e){no
 async function addReviewPhotos(chosen){
   const j=state.job;if(!j||j.etsyJob&&!retryEligible(j.etsyJob))throw Error("Cannot change photos for completed or uncertain partial Etsy jobs.");
   const files=[...chosen].filter(f=>accepted.has(f.type));if(!files.length)throw Error("Choose supported photos.");
+  await refuseDetails(files,j.product.detailsHash);
   const {images,resized}=await preparePhotos(files,j.product.images);
   j.product.images=images;photoList(images,$("reviewPhotos"),true);$("liveReviewConfirm").checked=false;reviewChanged();updateErrorBar();
   notice(resizedNote(resized)+"Photos added. Classify each accurately and regenerate source.");

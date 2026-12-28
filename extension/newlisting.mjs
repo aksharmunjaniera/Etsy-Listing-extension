@@ -1,10 +1,11 @@
 // New listing: the form, templates and suggestions from photos.
 import * as db from "./store.mjs";
-import {suggestDetails} from "./ai.mjs";
+import {readDetails,suggestDetails} from "./ai.mjs";
 import {createBuilder} from "./builder.mjs";
 import {categoryInfo,categoryLabel,categoryNames} from "./categories.mjs";
+import {fingerprint,mergeFacts,refuseDetails,removeFacts} from "./details.mjs";
 import {buildJob} from "./jobs.mjs";
-import {validateProduct} from "./logic.mjs";
+import {accepted,validateProduct} from "./logic.mjs";
 import {buildPreset,defaultTemplate,presetChoices,toggleDefault} from "./presets.mjs";
 import {draftMediaOrder} from "./template.mjs";
 import {hasChoices} from "./variants.mjs";
@@ -24,13 +25,19 @@ $("create").onsubmit=async e=>{
   try{
     const {salePrice,saleQuantity,saleProduction,saleShipping,dimensions,variants,rowsShared,...productFields}=Object.fromEntries(new FormData(e.target));
     const product={...productFields,images:$("autoMediaOrder").checked?draftMediaOrder(state.images):state.images,video:state.video||null,sku:e.target.elements.sku.value.trim()},choices=newBuilder.value();
+    if(reading)throw Error("Wait until the product details image is read.");
+    if(state.reference&&!state.details)throw Error("The product details image was not read. Click Read again, or remove it.");
     validateProduct(product);if(aiProblem())throw Error(aiProblem());
+    // The details image itself is not stored with the product. Its fingerprint keeps it out of the photos later on.
+    if(state.reference){await refuseDetails(product.images.map(i=>i.blob),state.reference.hash);product.detailsHash=state.reference.hash}
     const job=buildJob({product,sale:{price:salePrice,quantity:saleQuantity,production:saleProduction,shipping:saleShipping},saleDefaults:state.saleDefaults,choices,rows:{dimensions,variants,shared:rowsShared},defaults:defaultsFor(product.category),etsy:state.preset?.etsy,taxonomy:$("newTaxonomy").value});
+    if(state.details?.notes.length)job.detailNotes=state.details.notes;
     if(hasChoices(choices))rememberSizes(product.category,choices.sizes);
     await db.add(job);emptyForm();await generateNow(job);
   }catch(err){notice(err.name==="ConstraintError"?"This SKU already exists. Open it from Overview.":err.message,true)}
 };
-$("create").addEventListener("input",e=>{if(!["sku","category"].includes(e.target.name)&&!["templateSelect","templateName"].includes(e.target.id))state.typed=true;formChanged();onFormInput()});
+$("create").addEventListener("input",e=>{if(!["sku","category"].includes(e.target.name)&&!["templateSelect","templateName"].includes(e.target.id))state.typed=true;
+  if(e.target.name&&!state.hand.includes(e.target.name))state.hand.push(e.target.name);formChanged();onFormInput()});
 // Templates and duplication share one preset shape; see presets.mjs.
 export function renderTemplates(selected=""){
   const select=$("templateSelect");select.replaceChildren(new Option(state.templates.length?"Choose a template":"No templates saved yet",""));
@@ -56,7 +63,7 @@ export function fillCreate(preset,source,auto=false){
   newBuilder.load(preset.category,read?.choices);$("newBuilderBox").open=hasChoices(read?.choices);$("newRows").open=!read;
   factsHint();state.preset=structuredClone(preset);state.auto=auto;
   $("presetNote").textContent="Filled from "+source+"."+(read?"":" Its variation rows are under Advanced and are renamed to the new SKU."+(preset.lengthOptions?" Bracelet lengths to add: "+preset.lengthOptions+".":""))+" Enter the SKU, add this product's photos and check every detail, weight and price.";
-  $("presetBox").hidden=false;formChanged();updateErrorBar();
+  $("presetBox").hidden=false;applyDetails();formChanged();updateErrorBar();
 }
 // A default template fills only a form nobody has written in.
 export function applyDefault(){
@@ -71,18 +78,18 @@ export function rememberSizes(category,sizes){if(!sizes.length)return;state.usua
 let formTimer=0,formMedia=false,formSaving=Promise.resolve();
 function formFilled(){
   const f=$("create").elements;
-  return !!(f.sku.value.trim()||state.images.length||state.video||(state.typed||state.preset&&!state.auto)&&(["name","facts","materials"].some(n=>f[n].value.trim())||hasChoices(newBuilder.value())));
+  return !!(f.sku.value.trim()||state.images.length||state.video||state.reference||(state.typed||state.preset&&!state.auto)&&(["name","facts","materials"].some(n=>f[n].value.trim())||hasChoices(newBuilder.value())));
 }
 export function formChanged(media=false){formMedia||=media;clearTimeout(formTimer);formTimer=setTimeout(saveForm,600)}
 function saveForm(){
   if(!formTimer)return;
-  clearTimeout(formTimer);formTimer=0;const media=formMedia&&{images:[...state.images],video:state.video||null};formMedia=false;
-  const fields=formFilled()&&{values:Object.fromEntries(new FormData($("create"))),taxonomy:$("newTaxonomy").value,autoOrder:$("autoMediaOrder").checked,choices:newBuilder.value(),preset:state.preset,typed:state.typed,auto:state.auto,saved:Date.now()};
+  clearTimeout(formTimer);formTimer=0;const media=formMedia&&{images:[...state.images],video:state.video||null,reference:state.reference};formMedia=false;
+  const fields=formFilled()&&{values:Object.fromEntries(new FormData($("create"))),taxonomy:$("newTaxonomy").value,autoOrder:$("autoMediaOrder").checked,choices:newBuilder.value(),preset:state.preset,typed:state.typed,auto:state.auto,details:state.details,hand:state.hand,saved:Date.now()};
   formSaving=formSaving.then(()=>fields?db.saveForm(fields,media):db.clearForm()).catch(e=>notice("Could not keep the unfinished listing: "+e.message,true));
 }
 window.addEventListener("pagehide",saveForm);document.addEventListener("visibilitychange",()=>{if(document.hidden)saveForm()});
 function emptyForm(){
-  $("create").reset();suggesting=null;$("suggestionBox").hidden=true;state.images=[];state.video=null;$("newVideoName").textContent="";photoList([],$("photoList"),true);formChanged(true);saveForm();
+  $("create").reset();suggesting=null;$("suggestionBox").hidden=true;state.images=[];state.video=null;state.reference=state.details=null;state.hand=[];stopReading();showDetails();$("newVideoName").textContent="";photoList([],$("photoList"),true);formChanged(true);saveForm();
 }
 const formName=()=>[$("create").elements.sku.value.trim(),$("create").elements.name.value.trim()].filter(Boolean).join(" · ")||"without a name";
 export function replaceForm(){if(formFilled()&&!confirm("Replace the unfinished listing "+formName()+"?"))return false;emptyForm();return true}
@@ -92,7 +99,7 @@ export async function restoreForm(){
   for(const [name,value] of Object.entries(saved.values)){const field=form.elements[name];if(field?.type==="checkbox")field.checked=true;else if(field)field.value=value}
   $("newTaxonomy").value=saved.taxonomy||"";$("autoMediaOrder").checked=saved.autoOrder;newBuilder.load(form.elements.category.value,saved.choices);
   $("newBuilderBox").open=hasChoices(saved.choices);$("newRows").open=!!saved.values.variants;
-  Object.assign(state,{images:saved.images,video:saved.video,preset:saved.preset,typed:saved.typed,auto:saved.auto});
+  Object.assign(state,{images:saved.images,video:saved.video,preset:saved.preset,typed:saved.typed,auto:saved.auto,reference:saved.reference||null,details:saved.details||null,hand:saved.hand||[]});showDetails();
   photoList(state.images,$("photoList"),true);$("newVideoName").textContent=state.video?.name||"";factsHint();
   $("presetNote").textContent="Unfinished listing from "+new Date(saved.saved).toLocaleString()+". Continue where you stopped.";$("presetBox").hidden=false;updateErrorBar();
 }
@@ -101,6 +108,80 @@ export function showUnfinished(){
 }
 $("continueForm").onclick=()=>page("new");
 $("discardForm").onclick=()=>{if(!confirm("Discard the unfinished listing "+formName()+", including its photos? This cannot be undone."))return;emptyForm();showUnfinished()};
+
+// The product details image fills the form. What the seller typed by hand is kept, a different value is offered below the image.
+const detailFields={sku:["sku","SKU"],name:["name","Product name"],category:["category","Category"],materials:["materials","Materials"],price:["salePrice","Price"],quantity:["saleQuantity","Quantity"]};
+let reading=null,applying=false;
+function stopReading(){reading?.abort();reading=null}
+function applyDetails(){
+  const found=state.details,f=$("create").elements;if(!found||applying)return;
+  applying=true;const differs=[];let kept=[];
+  try{
+    const put=(key,force)=>{
+      const [name]=detailFields[key],value=found.form[key];if(!value||f[name].value===value)return;
+      // A category typed by hand or a chosen template decides over the image, because Etsy settings hang on it.
+      if(!force&&(state.hand.includes(name)&&f[name].value||key==="category"&&state.preset&&!state.auto)){differs.push([key,value]);return}
+      f[name].value=value;if(key==="category")f[name].dispatchEvent(new Event("change",{bubbles:true}));
+    };
+    for(const key of ["category",...Object.keys(detailFields).filter(k=>k!=="category")])put(key);
+    f.facts.value=mergeFacts(f.facts.value,found.facts,state.hand.includes("facts"));
+    const written=f.facts.value.split("\n");kept=found.facts.filter(line=>!written.includes(line));
+    if(found.choices&&!f.variants.value.trim()){
+      const now=newBuilder.value(),c=found.choices,metals=c.purities.length+c.metals.length>0;
+      newBuilder.load(f.category.value,{...now,...(metals?{purities:c.purities,metals:c.metals,colours:c.colours.length?c.colours:now.colours,prices:{...now.prices,...c.prices}}:{}),...(c.sizes.length?{sizes:c.sizes,extras:{}}:{})});$("newBuilderBox").open=true;
+    }
+    state.typed=true;
+  }finally{applying=false}
+  showDetails(differs,kept);
+}
+function showDetails(differs=[],kept=[]){
+  const image=state.reference,found=state.details,box=$("detailsResult");
+  if($("detailsPicture").src)URL.revokeObjectURL($("detailsPicture").src);
+  $("detailsPreview").hidden=!image;$("detailsPicture").removeAttribute("src");if(image){$("detailsPicture").src=URL.createObjectURL(image.blob);$("detailsName").textContent=image.name}
+  $("readDetails").disabled=!!reading;$("readDetails").textContent=reading?"Reading…":found?"Read again":"Read details";
+  box.hidden=!found;if(!found)return;
+  const count=Object.keys(found.form).length+found.facts.length+(found.choices?1:0)-differs.length-kept.length;
+  box.replaceChildren(el("p",count?count+" details filled in below. Compare them with the image.":"No product details were found in this image."),...differs.map(([key,value])=>{
+    const row=el("div",null,"copyrow"),use=el("button","Use","secondary small"),[name,label]=detailFields[key];use.type="button";use.setAttribute("aria-label","Use "+label+" from the image");
+    use.onclick=()=>{const field=$("create").elements[name];field.value=value;if(key==="category")field.dispatchEvent(new Event("change",{bubbles:true}));state.hand=state.hand.filter(n=>n!==name);use.disabled=true;use.textContent="Used";formChanged();updateErrorBar()};
+    row.append(el("span",label+" in the image: "+value),use);return row;
+  }),...kept.map(line=>el("p","Your specification was kept. The image says "+line)),...found.notes.map(text=>el("p",text)));
+}
+export async function readReference(){
+  if(!state.reference||reading)return;
+  const problem=state.mode!=="gemini"?"Add your Gemini key in Settings to read the details image.":aiProblem();if(problem){notice(problem,true);return}
+  const ctrl=reading=new AbortController(),timer=setTimeout(()=>ctrl.abort(),90000);showDetails();
+  try{
+    const found=await readDetails({reference:state.reference,images:state.images,currency:state.etsyStatus?.shop?.currency_code||""},state,ctrl.signal);
+    if(reading!==ctrl)return;
+    takeBack();reading=null;state.details=found;applyDetails();formChanged();updateErrorBar();
+  }catch(e){if(reading===ctrl)notice(e.name==="AbortError"?"Reading the details image timed out. Try again.":e.message,true)}
+  finally{clearTimeout(timer);if(reading===ctrl){reading=null;showDetails()}}
+}
+export async function setReference(files,read=true){
+  const file=files[0];if(!file)return;
+  if(files.length>1)throw Error("Choose one product details image.");
+  if(!accepted.has(file.type)||!file.size||file.size>60*1024*1024)throw Error("The product details image must be a JPG, PNG or WebP file.");
+  (await createImageBitmap(file).catch(()=>{throw Error("The product details image cannot be opened.")})).close();
+  const hash=await fingerprint(file);await refuseDetails(state.images.map(i=>i.blob),hash);
+  stopReading();takeBack();state.reference={name:file.name,mime:file.type,blob:file,hash};showDetails();formChanged(true);updateErrorBar();
+  if(read)await readReference();
+}
+// Another image, or a new reading, must not leave values of the former one behind.
+function takeBack(){
+  const old=state.details,f=$("create").elements;if(!old)return;
+  f.facts.value=removeFacts(f.facts.value,old.facts);
+  for(const [key,[name]] of Object.entries(detailFields))if(key!=="category"&&old.form[key]&&f[name].value===old.form[key]&&!state.hand.includes(name))f[name].value="";
+  if(old.choices)newBuilder.load(f.category.value);
+  state.details=null;
+}
+$("detailsImage").onchange=async()=>{try{await setReference([...$("detailsImage").files])}catch(e){notice(e.message,true)}finally{$("detailsImage").value=""}};
+$("readDetails").onclick=readReference;
+$("removeDetails").onclick=()=>{stopReading();takeBack();state.reference=null;showDetails();formChanged(true);updateErrorBar()};
+{const zone=$("detailsDrop");
+  zone.ondragover=e=>{if(!e.dataTransfer.types.includes("Files"))return;e.preventDefault();zone.classList.add("dragging")};
+  zone.ondragleave=e=>{if(!zone.contains(e.relatedTarget))zone.classList.remove("dragging")};
+  zone.ondrop=async e=>{zone.classList.remove("dragging");if(!e.dataTransfer.files.length)return;e.preventDefault();try{await setReference([...e.dataTransfer.files])}catch(err){notice(err.message,true)}};}
 
 // Suggestions from photos and notes. Nothing enters the form until the seller accepts it.
 const suggestionLabels={category:"Category",name:"Product name",stoneShape:"Stone shape",metalColour:"Metal colour",style:"Style",materials:"Materials"};
@@ -148,7 +229,7 @@ $("saveTemplate").onclick=async()=>{try{
 for(const id of ["templateName","reviewTemplateName"])$(id).onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();$(id==="templateName"?"saveTemplate":"saveReviewTemplate").click()}};
 $("clearPreset").onclick=()=>{if(state.images.length&&!confirm("Clear the form, including its photos?"))return;emptyForm();updateErrorBar()};
 $("create").addEventListener("reset",()=>{
-  Object.assign(state,{preset:null,tried:false,typed:false,auto:false});newBuilder.load(categoryNames[0]);
+  Object.assign(state,{preset:null,tried:false,typed:false,auto:false,hand:state.hand.filter(n=>n==="sku")});newBuilder.load(categoryNames[0]);
   $("presetBox").hidden=true;$("newBuilderBox").open=$("newRows").open=false;$("templateSelect").value=$("templateName").value="";showTemplateActions();
 });
 // Category-bound settings must not follow a product into another category.

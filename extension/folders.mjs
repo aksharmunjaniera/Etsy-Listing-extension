@@ -1,6 +1,8 @@
 // Folders page: prepares many products at once from one parent folder, a template and an optional CSV.
 import * as db from "./store.mjs";
-import {folderProblems,buildJob,planFolder,readSheet,sampleSheet} from "./jobs.mjs";
+import {addDetails,folderProblems,buildJob,planFolder,readSheet,sampleSheet} from "./jobs.mjs";
+import {readDetails} from "./ai.mjs";
+import {fingerprint,isDetailsFile,refuseDetails} from "./details.mjs";
 import {accepted,statusLabels} from "./logic.mjs";
 import {preparePhotos} from "./photos.mjs";
 import {draftMediaOrder} from "./template.mjs";
@@ -8,7 +10,7 @@ import {verifiedVideo} from "./video.mjs";
 import {$,currentPage,el,notice,state,statusClass} from "./ui.mjs";
 import {page} from "./pages.mjs";
 import {addFiles} from "./media.mjs";
-import {fillCreate,replaceForm} from "./newlisting.mjs";
+import {fillCreate,readReference,replaceForm,setReference} from "./newlisting.mjs";
 import {openJob} from "./review.mjs";
 import {defaultsFor} from "./shop.mjs";
 import {aiProblem,runQueue} from "./queue.mjs";
@@ -18,7 +20,7 @@ $("folder").onchange=()=>{
   for(const f of $("folder").files){
     const video=f.type==="video/mp4";if(!video&&!accepted.has(f.type))continue;
     const parts=f.webkitRelativePath.split("/"),key=parts.length>2?parts[1]:parts[0];
-    if(!groups.has(key))groups.set(key,{photos:[],videos:[]});groups.get(key)[video?"videos":"photos"].push(f);
+    if(!groups.has(key))groups.set(key,{photos:[],videos:[],details:[]});groups.get(key)[video?"videos":isDetailsFile(f.name)?"details":"photos"].push(f);
   }
   renderFolders();if(!groups.size)notice("No supported images in selected folder.",true);
 };
@@ -36,7 +38,8 @@ $("sheet").onchange=async()=>{
 $("clearSheet").onclick=()=>{sheet=null;$("sheetName").textContent="";$("clearSheet").hidden=true;renderFolders()};
 $("sampleSheet").onclick=()=>{const url=URL.createObjectURL(new Blob([sampleSheet([...groups.keys()])],{type:"text/csv"})),a=el("a");a.href=url;a.download="products.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),3000)};
 $("bulkTemplate").onchange=()=>{failures=new Map();renderFolders()};
-const plan=sku=>planFolder({sku,row:sheet?.products.get(sku.toLowerCase()),template:state.templates.find(t=>t.name===$("bulkTemplate").value),templates:state.templates});
+const rowOf=sku=>sheet?.products.get(sku.toLowerCase());
+const plan=(sku,row=rowOf(sku))=>planFolder({sku,row,template:state.templates.find(t=>t.name===$("bulkTemplate").value),templates:state.templates});
 const context=category=>({saleDefaults:state.saleDefaults,defaults:defaultsFor(category)});
 let drawing=0;
 export async function renderFolders(){
@@ -47,11 +50,14 @@ export async function renderFolders(){
   const ready=[];
   $("groups").replaceChildren(...[...groups].map(([sku,files])=>{
     const row=el("div",null,"job"),left=el("div",null,"job-left"),box=el("input"),label=el("label",null,"check"),job=known.get(sku.toLowerCase()),b=el("button",job?"Open":"Prepare","secondary small");
-    box.type="checkbox";label.append(box,el("strong",sku));left.append(label,el("small",files.photos.length+(files.photos.length===1?" photo":" photos")+(files.videos.length?" · video":"")));b.type="button";
+    box.type="checkbox";label.append(box,el("strong",sku));left.append(label,el("small",files.photos.length+(files.photos.length===1?" photo":" photos")+(files.videos.length?" · video":"")+(files.details.length?" · details image, not sent to Etsy":"")));b.type="button";
     if(job){
       box.disabled=true;left.append(el("span",statusLabels[job.status]||job.status,"pill "+statusClass(job.status)));b.onclick=()=>openJob(job.id);
     }else{
-      const p=plan(sku),problems=folderProblems(p,files.photos.length,context(p.product.category));if(files.videos.length>1)problems.push("More than one video. Etsy accepts one.");
+      const p=plan(sku),problems=folderProblems(p,files.photos.length,{...context(p.product.category),...(files.details.length?{unread:rowOf(sku)||{}}:{})});
+      if(files.details.length>1)problems.push("More than one details image. Keep one.");
+      if(files.details.length&&state.mode!=="gemini")problems.push("Add your Gemini key in Settings to read the details image.");
+      if(files.videos.length>1)problems.push("More than one video. Etsy accepts one.");
       if(failures.has(sku))problems.push(failures.get(sku));
       box.disabled=saving||!!problems.length;box.checked=!problems.length&&!off.has(sku);if(box.checked)ready.push(sku);
       box.onchange=()=>{box.checked?off.delete(sku):off.add(sku);renderFolders()};
@@ -72,8 +78,12 @@ async function prepare(sku,files,p){
     if(!replaceForm())return;
     const preset=p.product.category&&{...p.product,...p.sale,...p.rows,sharedQuantity:!!p.rows.shared,choices:p.rows.variants?undefined:p.choices,etsy:p.etsy};
     page("new");if(preset)fillCreate(preset,"the folder "+sku);$("create").elements.sku.value=sku;
+    // Folder name and CSV were entered for this product, so the details image does not replace them.
+    const row=rowOf(sku)||{};state.hand=["sku",...[["name","name"],["category","category"],["materials","materials"],["price","salePrice"],["quantity","saleQuantity"]].filter(([key])=>row[key]).map(x=>x[1])];
     if(files.videos.length===1){state.video=await verifiedVideo(files.videos[0]);$("newVideoName").textContent=state.video.name}
+    if(files.details.length===1)await setReference(files.details,false);
     await addFiles(files.photos,true);
+    if(files.details.length===1)await readReference();
   }catch(e){notice(e.message,true)}
 }
 async function createProducts(skus){
@@ -83,9 +93,17 @@ async function createProducts(skus){
     for(const [n,sku] of skus.entries()){
       $("bulkStart").textContent="Saving "+(n+1)+" of "+skus.length+"…";
       try{
-        const files=groups.get(sku),p=plan(sku),{images}=await preparePhotos(files.photos),video=files.videos.length?await verifiedVideo(files.videos[0]):null;
-        await db.add(buildJob({...p,...context(p.product.category),product:{...p.product,images:draftMediaOrder(images),video}}));saved++;
-      }catch(e){failures.set(sku,e.name==="ConstraintError"?"This SKU already exists.":e.message)}
+        const files=groups.get(sku);let row=rowOf(sku),notes=[],detailsHash;
+        if(files.details.length){
+          const file=files.details[0];detailsHash=await fingerprint(file);await refuseDetails(files.photos,detailsHash);
+          $("bulkStart").textContent="Reading details "+(n+1)+" of "+skus.length+"…";
+          const found=await readDetails({reference:{blob:file},images:files.photos.map(blob=>({blob})),currency:state.etsyStatus?.shop?.currency_code||""},state,AbortSignal.timeout(90000));
+          const own=row?.template||$("bulkTemplate").value;row=addDetails(sku,row,found);notes=[...found.notes.filter(n=>!n.startsWith("Category:")),...(own&&found.choices?["Variations: the choices of the template were used. Compare them with the image."]:[])];
+        }
+        const p=plan(sku,row),problems=folderProblems(p,files.photos.length,context(p.product.category));if(problems.length)throw Error([...problems,...notes].join("\n"));
+        const {images}=await preparePhotos(files.photos),video=files.videos.length?await verifiedVideo(files.videos[0]):null;
+        await db.add({...buildJob({...p,...context(p.product.category),product:{...p.product,images:draftMediaOrder(images),video,...(detailsHash?{detailsHash}:{})}}),...(notes.length?{detailNotes:notes}:{})});saved++;
+      }catch(e){failures.set(sku,e.name==="ConstraintError"?"This SKU already exists.":e.name==="TimeoutError"?"Reading the details image timed out. Try again.":e.message)}
     }
   }finally{saving=false;await renderFolders()}
   if(failures.size)notice(failures.size+" product(s) could not be saved. The reason is shown below each one.",true);

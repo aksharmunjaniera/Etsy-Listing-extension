@@ -1,6 +1,7 @@
 // Builds the stored product from a filled form or from a product folder. No page access.
 import {categoryInfo,categoryLabel,categoryNames} from "./categories.mjs";
 import {autofillSaleDetails,parseVariants,validateProduct} from "./logic.mjs";
+import {mergeFacts} from "./details.mjs";
 import {applyVariantSku,presetChoices} from "./presets.mjs";
 import {OTHER_METALS,choiceVariants,emptyChoices,hasChoices} from "./variants.mjs";
 const trim=x=>String(x??"").trim();
@@ -70,31 +71,40 @@ export function sampleSheet(skus=[]){
   const quote=x=>/[",\n]/.test(x)?'"'+x.replaceAll('"','""')+'"':x;
   return "\uFEFF"+[["sku","name","price","quantity","facts","materials","template","14K","18K","Platinum"],...skus.map(sku=>[sku,...Array(9).fill("")])].map(r=>r.map(quote).join(",")).join("\r\n")+"\r\n";
 }
+// Adds what the product details image states. The CSV was filled in for this product by hand, so it wins.
+export function addDetails(sku,row={},found){
+  const problems=[...row.problems||[]],own=found.form.sku,plain=x=>x.toLowerCase().replace(/[^\p{L}\p{Nd}]/gu,"");
+  if(own&&plain(own)!==plain(sku))problems.push("The details image shows the SKU "+own+". Rename the folder, or check that the image belongs to this product.");
+  const filled=Object.fromEntries(Object.entries(row).filter(([,v])=>v!==""&&v!=null)),form={...found.form};
+  if(Object.keys(row.prices||{}).length)delete form.price;
+  return {...form,...filled,prices:{...found.choices?.prices,...row.prices},imageFacts:found.facts,imageChoices:found.choices,problems};
+}
 // Joins template, CSV row and folder name. The template gives what is the same for all products, the CSV what differs.
 export function planFolder({sku,row={},template=null,templates=[]}){
   const problems=[...row.problems||[]];
   if(row.template){const found=templates.find(t=>t.name.toLowerCase()===row.template.toLowerCase());if(found)template=found;else problems.push("CSV: there is no template named \""+row.template+"\".")}
-  const preset=template?.preset||{},read=template?presetChoices(preset):{choices:emptyChoices()},choices=structuredClone(read?.choices||emptyChoices()),prices=Object.entries(row.prices||{});
+  const preset=template?.preset||{},read=template?presetChoices(preset):{choices:row.imageChoices||emptyChoices()},choices=structuredClone(read?.choices||emptyChoices()),prices=Object.entries(row.prices||{});
   const wanted=trim(row.category).toLowerCase(),category=wanted?categoryNames.find(n=>[n,categoryLabel(n)].some(x=>x.toLowerCase()===wanted)):preset.category;
-  if(wanted&&!category)problems.push("CSV: unknown category \""+row.category+"\".");
-  else if(!category)problems.push("Choose a template, or add a category column to the CSV.");
+  if(wanted&&!category)problems.push("Unknown category \""+row.category+"\".");
+  else if(!category)problems.push("Choose a template, or add a category column to the CSV. A product details image can state it too.");
   const ownPrices=!read||choices.purities.length+choices.metals.length>0;
-  if(row.price&&ownPrices)problems.push("CSV: the template has its own prices per metal, so the price column would be ignored. Use columns such as 14K.");
+  if(row.price&&ownPrices)problems.push("There are prices per metal already, so the single price "+row.price+" would be ignored. Use CSV columns such as 14K.");
   for(const [metal,price] of prices){
     if(choices.purities.includes(metal)||choices.metals.includes(metal))choices.prices[metal]=price;
-    else problems.push("CSV: there is a price for "+metal+", but the template does not offer "+metal+".");
+    else problems.push("There is a price for "+metal+", but the template does not offer "+metal+".");
   }
   // Etsy settings of a template belong to its category.
-  const same=category===preset.category;if(template&&category&&!same)problems.push("CSV: the category differs from the category of the template.");
-  return {problems,product:{sku,name:row.name||trim(preset.name),category:category||"",facts:[trim(preset.facts),row.facts].filter(Boolean).join("\n"),materials:row.materials||trim(preset.materials)},
+  const same=category===preset.category;if(template&&category&&!same)problems.push("The category "+category+" differs from the category of the template.");
+  return {problems,product:{sku,name:row.name||trim(preset.name),category:category||"",facts:[mergeFacts(preset.facts,row.imageFacts||[]),row.facts].filter(Boolean).join("\n"),materials:row.materials||trim(preset.materials)},
     sale:{price:row.price||trim(preset.price),quantity:row.quantity||trim(read?.quantity||preset.quantity),production:preset.production,shipping:preset.shipping},
     choices,rows:read?{}:{dimensions:preset.dimensions,variants:preset.variants,shared:preset.sharedQuantity},etsy:same?{...preset.etsy}:{}};
 }
 // Everything that can be checked before the photos are read.
 export function folderProblems(plan,photos,context){
-  const problems=[...plan.problems];
+  // Before the details image is read, only what it cannot change is checked.
+  const problems=context.unread?[...context.unread.problems||[],...(/^[\w.-]{1,80}$/.test(plan.product.sku)?[]:["Enter a valid SKU as the folder name (letters, numbers, dots, underscores or hyphens)."])]:[...plan.problems];
   if(!photos)problems.push("No JPG, PNG or WebP photos.");else if(photos>20)problems.push(photos+" photos. Etsy accepts at most 20.");
-  if(!plan.product.category)return problems;
+  if(context.unread||!plan.product.category)return problems;
   try{buildJob({...plan,...context,product:{...plan.product,images:[{mime:"image/png",kind:"render",blob:{size:1}}]}})}catch(e){problems.push(...e.message.split("\n"))}
   return problems;
 }

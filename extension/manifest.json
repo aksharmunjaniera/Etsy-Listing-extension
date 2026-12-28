@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ERA Listing Studio \u2014 Side Panel",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "ERA listing studio with local simulator and official Etsy draft-only API integration.",
   "minimum_chrome_version": "116",
   "permissions": [
