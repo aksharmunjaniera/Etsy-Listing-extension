@@ -1,5 +1,6 @@
 import {sameFamily} from "./categories.mjs";
-export const whenMadeOptions=[["","Select when made"],["made_to_order","Made to Order"],["2020_2026","2020–2026"],["2010_2019","2010–2019"]];
+// "2020_2026" means 2020 or later. Etsy renames it every year; the backend sends Etsy's current name.
+export const whenMadeOptions=[["","Select when made"],["made_to_order","Made to Order"],["2020_2026","2020 or later"],["2010_2019","2010–2019"]];
 function categoryOf(text){const x=String(text||"").toLowerCase();if(/\b(earrings?|hoops?)\b/.test(x))return "Earrings";if(/\bbangles?\b/.test(x))return "Bangles";if(/\bbracelets?\b/.test(x))return "Bracelets";if(/\brings?\b/.test(x))return "Rings";if(/\bnecklaces?\b/.test(x))return "Necklaces";if(/\bpendants?\b/.test(x))return "Pendants";if(/\bchains?\b/.test(x))return "Chains";return ""}
 export function sourceConflicts(product,result={}){
   const issues=[],base=product.category,source=categoryOf(product.name),suggested=categoryOf(result.categorySuggestion),title=categoryOf(result.title);

@@ -35,7 +35,7 @@ try{
    document.getElementById("backendKey").value="test-only";
    document.getElementById("backendConnect").click();
  })()`);
- for(let i=0;i<25;i++){if(await evaljs("document.getElementById('etsyConnection').textContent.startsWith('Etsy connected')"))break;await sleep(100)}
+ for(let i=0;i<25;i++){if(await evaljs("document.getElementById('etsyConnection').textContent.startsWith('Connected: ')"))break;await sleep(100)}
  await evaljs("document.getElementById('start').click()");
  for(let i=0;i<50;i++){if(await evaljs("!document.getElementById('review').hidden && !document.getElementById('start').disabled"))break;await sleep(150)}
  if(!await evaljs("!document.getElementById('review').hidden && !document.getElementById('liveReviewConfirm').checked && draftPosts.length===0"))throw Error("Generation must stop at review");
@@ -88,6 +88,9 @@ try{
    const price=el("metalPrices").querySelector("input");price.value="80";price.dispatchEvent(new Event("input"));
    el("builderQuantity").value="4";el("buildVariants").click();
    return el("dimensions").value==="Material, Ring size"&&el("variants").value.split("\\n").length===2&&el("price").value==="80"&&!el("reviewMaterialTemplate").checked})()`))throw Error("Variation builder failed");
+ await evaljs(`(()=>{const t=document.getElementById("title");t.value="Edited & left";t.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector('nav [data-page="home"]').click()})()`);await sleep(400);
+ await evaljs(`document.querySelector("#jobs button").click()`);await sleep(500);
+ if(!await evaljs(`document.getElementById("title").value==="Edited & left"&&document.getElementById("variants").value.split("\\n").length===2&&!document.getElementById("errorBar").open`))throw Error("Review edits must survive leaving the page");
  await evaljs(`(()=>{window.confirm=()=>true;document.querySelector('nav [data-page="home"]').click()})()`);
  await sleep(400);
  await evaljs(`[...document.querySelectorAll("#jobs button")].find(b=>b.textContent==="Delete").click()`);

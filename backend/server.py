@@ -256,12 +256,55 @@ def logical_property(prop):
     # An old known ID is acceptable only when the schema has no usable name.
     if not names-{"","none"} and prop.get("property_id") in ATTRIBUTE_NAMES:return prop["property_id"]
     return None
+STONES={"sapphire":"sapphires?","ruby":"rub(?:y|ies)","emerald":"emeralds?","moissanite":"moissanites?","pearl":"pearls?","amethyst":"amethysts?","aquamarine":"aquamarines?","topaz":"topaz(?:es)?","opal":"opals?","garnet":"garnets?","diamond":"diamonds?"}
+STONE_NAMES="(?:"+"|".join(STONES.values())+")"
+# Words after a stone name that make it a cut, a shape or a colour ("emerald cut", "topaz blue").
+CUT_WORDS=r"(?:[ -]*(?:cut|cuts|shape|shapes|shaped)\b(?!\s*:))"
+NOT_A_STONE=r"(?:"+CUT_WORDS+r"|[ -]*(?:lab|natural|diamonds?|moissanites?|blue|white|green|red|pink|purple|yellow|colou?r(?:ed)?|tone|finish|pattern)\b)"
+DESIGN_WORDS=r"(?:eternity|tennis|rings?|bands?|bracelets?|bangles?|necklaces?|pendants?|earrings?|studs?|hoops?|chains?|halo|solitaire)"
+def fact_lines(*texts):
+    """Facts by line, without negative or ambiguous clauses: one disclaimer must not suppress every other attribute."""
+    negative=r"\b(?:not|fake|imitation|simulated|plated|filled|vermeil)\b|\b(?:no|without)\s+(?:\w+\s+)?(?:gem|stones?|gemstones?|"+STONE_NAMES+r")\b"
+    out=[]
+    for text in texts:
+        for line in re.split(r"[;\n]|(?<=[.!?])\s+",text):
+            kept=",".join(c for c in line.split(",") if not re.search(negative,c)).strip()
+            if kept:out.append(kept)
+    return out
+def stone_facts(lines,materials):
+    """Stones stated as the stone, and names that were mentioned without saying so."""
+    text="\n".join(lines);stated=set();unclear=set()
+    # The words "diamond cut" describe a chain finish; "Diamond cut: oval" describes a diamond.
+    has_diamond=bool(re.search(r"\bdiamonds?\b(?!"+CUT_WORDS+r"|[ -]*(?:pattern|textured?)\b)",text))
+    if has_diamond:stated.add("diamond")
+    # "Shape: round, emerald" lists cuts, up to the next label.
+    text=re.sub(r"\b(?:cuts?|shapes?)\s*:(?:(?!\b\w+\s*:)[^\n.])*","",text)
+    for stone,word in STONES.items():
+        name=r"\b"+word+r"\b"
+        if stone=="diamond" or not re.search(name,text):continue
+        plain=name+r"(?!"+NOT_A_STONE+r")"
+        label=r"\b(?:(?:gem)?stones?(?: type)?|gems?)\s*[:=][^.]*?"
+        source=r"\b(?:natural|genuine|real|(?:lab|laboratory)[ -](?:grown|created))[ -]+"
+        listed=any(re.fullmatch(r"\s*(?:natural |genuine |lab[ -](?:grown|created) )?"+word+r"(?: (?:gem)?stones?)?\s*",m) for m in materials.split(","))
+        alone=any(re.fullmatch(r"\s*(?:natural |genuine )?"+word+r"\s*[.!]?",line) for line in lines)
+        if stone=="moissanite" or listed or alone or re.search(label+plain,text) \
+           or re.search(name+r"[ -]+(?:(?:center|centre|accent|side|main)[ -]+)?(?:gem)?stones?\b|"+name+r"[ -]+(?:gems?|accents?|beads?)\b",text) \
+           or (stone!="topaz" and re.search(r"\b"+{"ruby":"rubies"}.get(stone,stone+"s")+r"\b(?!"+NOT_A_STONE+r")",text)) \
+           or re.search(source+plain+(r"(?![ -]+"+DESIGN_WORDS+r"\b)" if has_diamond else ""),text):stated.add(stone)
+        elif not re.search(name+CUT_WORDS,text) and re.search(plain,re.sub(r"mother[ -]of[ -]pearl","",text)):unclear.add(stone)
+    return stated,unclear
+def unclear_stones(p):
+    materials=str(p.get("materials","")).lower();return sorted(stone_facts(fact_lines(str(p.get("source_facts","")).lower(),materials),materials)[1])
+GOLD_COLOR="(?:yellow|white|rose)"
+GOLD_LIST=GOLD_COLOR+r"(?:(?:\s*[,/&+]\s*(?:(?:or|and)\s+)?|\s+(?:or|and)\s+)"+GOLD_COLOR+r"\b)*"
+def gold_colors(text):
+    """Colours of the gold itself, including lists such as "white, yellow or rose gold"."""
+    found=re.findall(r"\b"+GOLD_LIST+r"\s+gold\b",text)+re.findall(r"\b(?:gold|metal)(?:\s+colou?rs?|\s+options?)?\s*(?::|\bin\b|\()\s*("+GOLD_LIST+r")\b(?!\s*(?:diamonds?|shaped?|cut|motif|design|flower))",text)
+    return {c for x in found for c in re.findall(GOLD_COLOR,x)}
 def attribute_choices(p):
     facts=str(p.get("source_facts","")).lower().replace("\u2013","-").replace("\u2011","-")
     materials=str(p.get("materials","")).lower()
-    # Ignore negative/ambiguous clauses individually: one disclaimer must not suppress every other attribute.
-    clauses=re.split(r"[;\n,]|(?<=[.!?])\s+",facts+";"+materials)
-    evidence=" ".join(c for c in clauses if not re.search(r"\b(?:not|fake|imitation|simulated|plated|filled|vermeil)\b",c))
+    lines=fact_lines(facts,materials);evidence="\n".join(lines)
     dims=[str(x).lower() for x in p.get("dimensions",[])]
     options=" ".join(str(r["values"][dims.index("material")]) for r in p.get("variants",[]) if "material" in dims and len(r.get("values",[]))>dims.index("material")).lower()
     metal=options if options and re.search(r"\b(?:gold|silver|platinum)\b",options) else evidence
@@ -269,18 +312,16 @@ def attribute_choices(p):
     def add(pid,*values):choices.setdefault(pid,set()).update(norm(v) for v in values)
     if re.search(r"\bgold\b",metal):
         add(357,"Gold")
-        for color in ("yellow","rose","white"):
-            if re.search(r"\b"+color+r"\s+gold\b",metal):add(357,color+" gold")
+        for color in gold_colors(metal):add(357,color+" gold")
         for purity in ("9k","10k","14k","18k","22k","24k"):
             if re.search(r"\b"+purity[:-1]+r"\s*(?:k|kt|karat)\b",metal):add(744,purity)
-    if re.search(r"\bsterling\s+silver\b|\b925\s+silver\b",metal):add(357,"Silver","Sterling silver")
+    if re.search(r"\bsterling\b|\bs?925\b[\s,()/-]*silver\b|\bsilver\b[\s,(/-]*s?925\b|\bs925\b",metal):add(357,"Silver","Sterling silver")
+    elif any(re.fullmatch(r"\s*(?:solid )?silver\s*",x) for x in materials.split(",")):add(357,"Silver")
     if re.search(r"\bplatinum\b",metal):add(357,"Platinum")
-    for stone in ("sapphire","ruby","emerald","moissanite","pearl","amethyst","aquamarine","topaz","opal","garnet"):
-        if re.search(r"\b"+stone+r"s?\b(?![ -]*(?:cut|shape))",evidence):add(308,stone.title())
+    for stone in stone_facts(lines,materials)[0]:add(308,stone.title())
     for clasp in ("lobster","spring ring","toggle"):
         if re.search(r"\b"+clasp+r"\s+clasp\b",evidence):add(359,clasp.title())
     if re.search(r"\bsolid\s+(?:(?:\d+\s*k\s+)?(?:yellow|rose|white)\s+|\d+\s*k\s+)?gold\b",evidence):add(743,"Solid gold")
-    if re.search(r"\bdiamonds?\b",evidence):add(308,"Diamond")
     if re.search(r"\blab[ -](?:grown|created)\s+diamonds?\b",evidence) and not re.search(r"\bnatural\s+diamonds?\b",evidence):add(745,"Lab grown")
     elif re.search(r"\bnatural\s+diamonds?\b",evidence) and not re.search(r"\blab[ -](?:grown|created)\s+diamonds?\b",evidence):add(745,"Natural")
     if re.search(r"\bbox\s+clasp\b",evidence):add(359,"Box")
@@ -330,8 +371,9 @@ def attribute_preview(p):
     return {"matched":[{"name":x["property_name"],"values":x["values"]} for x in matched],"gaps":q.get("_attribute_gaps",[]),"variation_properties":[{"name":x.get("display_name") or x.get("name"),"scales":[s.get("display_name") or s.get("name") for s in x.get("scales") or []][:6]} for x in raw if x.get("supports_variations")]}
 def taxonomy_attributes(p,raw=None):
     wanted=attribute_choices(p)
+    unclear=["gemstone: "+x+" is mentioned, but not stated as the stone. If it is the stone, write \"Gemstone: "+x.title()+"\" in the facts" for x in unclear_stones(p)]
     if not wanted:
-        p["_attribute_gaps"]=["No verified structured attribute facts were supplied"]
+        p["_attribute_gaps"]=["No verified structured attribute facts were supplied",*unclear]
         return []
     if raw is None:
         try:raw=category_properties(p["taxonomy_id"])
@@ -365,7 +407,7 @@ def taxonomy_attributes(p,raw=None):
     covered={}
     for prop in props:
         key=logical_property(prop);covered.setdefault(key,set()).update([prop["_numeric_match"]] if "_numeric_match" in prop else [value_key(key,x) for x in prop["values"]])
-    p["_attribute_gaps"]=[ATTRIBUTE_NAMES[k][0]+": "+", ".join(sorted(vals-covered.get(k,set()))) for k,vals in wanted.items() if vals-covered.get(k,set())]
+    p["_attribute_gaps"]=[ATTRIBUTE_NAMES[k][0]+": "+", ".join(sorted(vals-covered.get(k,set()))) for k,vals in wanted.items() if vals-covered.get(k,set())]+unclear
     if not raw:p["_attribute_gaps"].append("Etsy returned no supported category attributes")
     return props
 def same_attribute(actual,expected):
@@ -478,10 +520,29 @@ def normalize_materials(raw):
             raise ValueError("Invalid Etsy material '"+entry.strip()[:80]+"'. Use letters, numbers and spaces; separate materials by commas. Unsupported characters: "+(invalid or "empty material"))
         out.append(value)
     return out
+# Etsy's published character rules. tests/listing-rules.json checks that the panel (extension/logic.mjs) applies the same ones.
+def title_problem(title):
+    if any(not (unicodedata.category(c)[0] in "LP" or unicodedata.category(c) in ("Nd","Sm","Zs") or c in "™©®") for c in title):return "The title contains a character Etsy does not allow"
+    repeated=[c for c in "%:&+" if title.count(c)>1]
+    return "Etsy allows "+" ".join(repeated)+" only once in a title" if repeated else ""
+def valid_tag(tag):
+    return isinstance(tag,str) and 1<=len(tag.strip())<=20 and all(unicodedata.category(c)[0]=="L" or unicodedata.category(c) in ("Nd","Zs") or c in "-'™©®" for c in tag)
+# The panel stores one value for "2020 or later". Etsy renames it every year, so the current name is read from Etsy's published API description.
+RECENT_WHEN_MADE="2020_2026"
+WHEN_MADE_CACHE={"value":"","read":0}
+def current_when_made(value):
+    if not re.fullmatch(r"2020_20\d\d",str(value)):return value
+    if time.time()-WHEN_MADE_CACHE["read"]>86400:
+        try:
+            schema=request("https://www.etsy.com/openapi/generated/oas/3.0.0.json",headers={"User-Agent":"listing-studio"})["paths"]["/v3/application/shops/{shop_id}/listings"]["post"]["requestBody"]["content"]["application/x-www-form-urlencoded"]["schema"]
+            WHEN_MADE_CACHE.update(value=next(x for x in schema["properties"]["when_made"]["enum"] if re.fullmatch(r"2020_20\d\d",x)),read=time.time())
+        except Exception:pass
+    return WHEN_MADE_CACHE["value"] or RECENT_WHEN_MADE
 def validate(p):
     if not re.fullmatch(r"[\w.-]{1,80}",str(p.get("sku",""))):raise ValueError("Valid SKU required")
     if p.get("confirm") is not True or not any(i.get("kind")=="original" for i in p.get("images",[])):raise ValueError("For live Etsy drafts, confirm photo eligibility and include a genuine unedited product photo")
     if not 1<=len(p.get("title","").strip())<=140 or not 1<=len(p.get("description","").strip())<=12000:raise ValueError("Valid title and description required")
+    if title_problem(p["title"]):raise ValueError(title_problem(p["title"]))
     normalize_materials(p.get("materials",""))
     if re.search(r"\[(?:N|TBD|INSERT[^\]]*)\]",p["description"],re.I):raise ValueError("Remove unresolved description placeholders")
     sku_ct=re.search(r"(?:^|[^\d.])(\d+(?:\.\d+)?)\s*(?:ctw|ct)(?![a-z])",p["sku"],re.I)
@@ -490,13 +551,13 @@ def validate(p):
     if sku_ct and total and float(sku_ct[1])!=float(total[1]):raise ValueError("Description total carat weight conflicts with SKU")
     lengths(p)
     tags=p.get("tags",[])
-    if len(tags)!=13 or any(not isinstance(t,str) or not 1<=len(t.strip())<=20 or any(not (c.isalnum() or c==" " or c in "-'™©®") for c in t) for t in tags) or len({t.lower().strip() for t in tags})!=13:raise ValueError("Exactly 13 distinct Etsy tags required (max 20 chars; no unsupported symbols or commas)")
+    if len(tags)!=13 or not all(valid_tag(t) for t in tags) or len({t.lower().strip() for t in tags})!=13:raise ValueError("Exactly 13 distinct Etsy tags required (max 20 chars; no unsupported symbols or commas)")
     for k in ("taxonomy_id","shipping_profile_id","readiness_state_id","quantity"):
         if not str(p.get(k,"")).isdigit() or int(p[k])<1:raise ValueError("Positive "+k+" required")
     if int(p["quantity"])>999:raise ValueError("Listing quantity must be 1-999; enter stock, not price")
     if not 0<float(p.get("price",0))<1e8:raise ValueError("Verified positive listing price required")
     if p.get("who_made") not in ("i_did","collective") or not p.get("when_made"):raise ValueError("Confirm production method. Listings requiring a production partner are not yet supported.")
-    if p.get("when_made") not in {"made_to_order","2020_2026","2010_2019"}:raise ValueError("Choose a supported When Made option: Made to Order, 2020–2026, or 2010–2019.")
+    if not re.fullmatch(r"made_to_order|2020_20\d\d|2010_2019",str(p.get("when_made"))):raise ValueError("Choose a supported When Made option: Made to Order, 2020 or later, or 2010–2019.")
     images=p.get("images",[])
     if not 1<=len(images)<=20 or sum(len(raw_image(i)) for i in images)>30*1024*1024:raise ValueError("1–20 photos, maximum 30 MB total")
     if p.get("video"):raw_video(p["video"])
@@ -588,6 +649,7 @@ def process(id):
         edit(id,progress="Validating Etsy category and shop profiles");preflight(p)
         # Do not allow client-provided internal payload keys to bypass shop-bound reference reads.
         p={k:v for k,v in p.items() if not k.startswith("_")}
+        p["when_made"]=current_when_made(p["when_made"])
         apply_reference(p)
         if p.get("auto_attributes") and p.get("category") in JEWELRY_CATEGORIES:
             edit(id,progress="Matching verified Etsy category attributes")
@@ -620,7 +682,7 @@ def process(id):
             questions=get("listings/"+lid+"/personalization").get("personalization_questions",[])
             if not any(q.get("question_text")=="Bracelet Length" and q.get("required") and [o.get("label") for o in q.get("options",[])]==lengths(p) for q in questions):raise ValueError("Bracelet length verification mismatch")
         if p.get("_attribute_gaps"):
-            edit(id,status="created",progress="Draft saved; attribute review needed",error="Etsy taxonomy did not expose verified values: "+"; ".join(p["_attribute_gaps"])[:850]+". Existing draft retained; do not retry creation.")
+            edit(id,status="created",progress="Draft saved; attribute review needed",error="Check these attributes in Etsy: "+"; ".join(p["_attribute_gaps"])[:850]+". Existing draft retained; do not retry creation.")
         else:edit(id,status="created",progress="Verified Etsy draft",error="")
     except Exception as e:
         phase=row(id)["progress"]

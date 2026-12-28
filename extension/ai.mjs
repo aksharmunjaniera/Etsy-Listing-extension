@@ -1,4 +1,4 @@
-import {cleanResult,mockGenerate,parseVariants} from "./logic.mjs";
+import {cleanResult,mockGenerate,parseVariants,repairTitle} from "./logic.mjs";
 import {standardDescription} from "./template.mjs";
 import {categoryInfo} from "./categories.mjs";
 // Same character rule as the backend: letters, numbers, spaces, hyphen, apostrophe and trade marks.
@@ -8,7 +8,7 @@ export function repairTags(value){
   for(const entry of Array.isArray(value)?value:[]){
     if(typeof entry!=="string")continue;
     for(const part of entry.split(/[,;|\n]/)){
-      const tag=part.normalize("NFC").replace(/&/g," and ").replace(/’/g,"'").replace(/[^\p{L}\p{N} '™©®-]/gu," ").replace(/\s+/g," ").replace(/^[\s'-]+|[\s'-]+$/g,"");
+      const tag=part.normalize("NFC").replace(/&/g," and ").replace(/’/g,"'").replace(/[^\p{L}\p{Nd} '™©®-]/gu," ").replace(/\s+/g," ").replace(/^[\s'-]+|[\s'-]+$/g,"");
       const key=tag.toLowerCase();
       if(!tag||tag.length>20||seen.has(key))continue;
       seen.add(key);tags.push(tag);
@@ -36,7 +36,7 @@ export function composeDescription(raw,category,shippingNote=""){
 export function prepareGeneratedListing(raw,product,shippingNote=""){
   if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("Gemini returned an invalid listing.");
   const generated=typeof raw.title==="string"?raw.title.trim():"";
-  let title=(generated||product.name||"").trim().replace(/\s+/gu," ");
+  let title=repairTitle(generated||product.name||"");
   const notes=[];
   if(!generated)notes.push("Gemini omitted the title. Review the product name used as the title.");
   if(title.length>140){
