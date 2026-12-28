@@ -1,0 +1,36 @@
+{
+  "titles": [
+    ["Emerald Cut Diamond Bracelet, 14K Gold", true],
+    ["Ring & Band", true],
+    ["Ring & Band & Gift", false],
+    ["Gold: Ring: Band", false],
+    ["100% Gold + Diamond", true],
+    ["Ring + Band + Gift", false],
+    ["Ring (US 6–8) | \"Halo\" 2.5 ct", true],
+    ["Bague en or 18 carats — été", true],
+    ["Gold Ring 💍", false],
+    ["Ring $500", false],
+    ["ERA™ Ring", true],
+    ["½ ct Ring", false]
+  ],
+  "tags": [
+    ["gold ring", true],
+    ["mother's day", true],
+    ["lab-grown diamond", true],
+    ["gold/ring", false],
+    ["ring & band", false],
+    ["½ carat ring", false],
+    ["", false],
+    ["a tag that is far too long", false],
+    ["bague été", true]
+  ],
+  "materials": [
+    ["Gold, lab-grown diamond", true],
+    ["Gold (14K), diamond", false],
+    ["14K/18K gold", false],
+    ["14K gold", true],
+    ["", true],
+    ["Gold & silver", false],
+    ["Gold, -", false]
+  ]
+}

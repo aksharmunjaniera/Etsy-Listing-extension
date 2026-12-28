@@ -14,7 +14,7 @@ export function buildPreset({product={},details={},etsyDetails={}}){
   const material=!!details.materialTemplate;
   const preset={category:trim(product.category),name:trim(product.name),facts:trim(product.facts),materials:trim(product.materials),
     price:material?"":trim(details.price),quantity:trim(details.quantity),production:trim(details.production),shipping:trim(details.shipping),
-    materialTemplate:material,price14:trim(details.price14),price18:trim(details.price18),lengthOptions:trim(details.lengthOptions),
+    materialTemplate:material,price14:material?trim(details.price14):"",price18:material?trim(details.price18):"",lengthOptions:trim(details.lengthOptions),
     sharedQuantity:!!details.sharedQuantity,dimensions:"",variants:"",etsy:{}};
   if(material){
     for(const line of trim(details.variants).split("\n")){

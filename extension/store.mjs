@@ -20,6 +20,12 @@ export const get=id=>transaction("readonly",s=>s.get(id));
 export const list=()=>transaction("readonly",s=>s.getAll());
 export const put=job=>transaction("readwrite",s=>s.put({...job,updated:Date.now()}));
 export const add=job=>transaction("readwrite",s=>s.add({...job,skuNorm:job.product.sku.toLowerCase(),updated:Date.now()}));
+// Changes the newest stored copy in one transaction, so two writers cannot undo each other. Returns nothing if it was deleted.
+export async function update(id,change){
+  let saved;
+  await transaction("readwrite",s=>{const req=s.get(id);req.onsuccess=()=>{if(!req.result)return;saved=req.result;change(saved);saved.updated=Date.now();s.put(saved)};return req});
+  return saved;
+}
 export const remove=id=>transaction("readwrite",s=>s.delete(id));
 export async function summaries(){
   const db=await connect();
