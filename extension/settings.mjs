@@ -1,5 +1,6 @@
 // Settings page and setup checklist.
-import {DEFAULT_SHIPPING_NOTE,MODELS,activeModel} from "./ai.mjs";
+import {SHIPPING_LINES} from "./description.mjs";
+import {MODELS,activeModel} from "./ai.mjs";
 import {categoryNames} from "./categories.mjs";
 import {$,el,notice,state} from "./ui.mjs";
 import {goTo} from "./errorbar.mjs";
@@ -8,7 +9,7 @@ import {refresh} from "./home.mjs";
 import {newBuilder,restoreForm} from "./newlisting.mjs";
 import {defaultFields} from "./shop.mjs";
 // One save for every group. Nothing is stored when a value is wrong.
-const saleFields={price:"defaultPrice",quantity:"defaultQuantity",production:"defaultProduction",shipping:"defaultShipping",shippingNote:"descriptionShipping"};
+const saleFields={price:"defaultPrice",quantity:"defaultQuantity",production:"defaultProduction",shipping:"defaultShipping",shippingLines:"descriptionShipping"};
 $("saveSettings").onclick=async()=>{try{
   const wrong=(id,text)=>{goTo($(id));throw Error(text)},model=$("modelChoice").value||$("model").value.trim();
   if(!/^[\w.-]+$/.test(model))wrong("model","Enter a valid model name.");
@@ -33,7 +34,7 @@ export function showSettings(){
   const model=activeModel(state.model),listed=MODELS.some(m=>m.id===model);
   $("modelChoice").value=listed?model:"";$("model").value=listed?"":model;$("modelChoice").onchange();$("photoDetail").value=state.photoDetail;
   $("mode").value=state.mode;$("key").value=state.key;$("consent").checked=!!state.consent;showMode();
-  for(const [k,id] of Object.entries(saleFields))$(id).value=state.saleDefaults[k]??(k==="shippingNote"?DEFAULT_SHIPPING_NOTE:"");
+  for(const [k,id] of Object.entries(saleFields))$(id).value=state.saleDefaults[k]||(k==="shippingLines"?SHIPPING_LINES:"");
 }
 // Setup checklist: [text, finished, group, field]
 function setupSteps(){

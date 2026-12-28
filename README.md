@@ -25,6 +25,15 @@ The Gemini key and the access key are kept until Chrome closes. The Etsy app cre
 
 Templates and **Duplicate** keep category, facts, prices and settings. They never copy SKU, photos, photo types or confirmations. One template per category can be the default.
 
+### The description
+
+Every description has the same three parts: an introduction, the product details in a fixed order, and the shipping lines. The heading names the category, such as "Bracelet Details". All 17 fields are always there. Only the measurement and closure fields change their name, for example "Ring size" and "Band width" for rings or "Size" and "Backing" for earrings, and "Total diamond weight" reads "Total gemstone weight" for other stones.
+
+- Values come from your specifications, the variations and, for the look of the piece, the photos. A number, metal, stone, closure or personalization that your facts do not contain is left out.
+- A field without a verified value says "Please message us for details". A piece without any stone in its facts says "Not applicable" in the stone fields. The notes in Review name these fields, so you can add the facts before you create the draft.
+- The shipping lines can be changed in Settings. An empty field uses the standard lines.
+- Descriptions of products you already saved stay as they are until you click **New description**.
+
 ### The product details image
 
 - It is only read. It is never added to the photos, never sent to the backend or to Etsy, and not stored with the finished product. The same file is refused as a product photo.

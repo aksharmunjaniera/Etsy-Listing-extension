@@ -20,7 +20,7 @@ export function sourceConflicts(product,result={}){
   const issues=[];
   const carat=text=>String(text||"").match(/(?:^|[^\d.])(\d+(?:\.\d+)?)\s*(?:ctw|ct)(?![a-z])/i)?.[1];
   const skuCt=carat(product.sku);
-  let total=String(result.description||"").match(/(?:total (?:carat weight|diamond weight)|total weight)\s*[:–-]?\s*(\d+(?:\.\d+)?)\s*(?:ctw|ct)\b/i)?.[1];
+  let total=String(result.description||"").match(/(?:total (?:carat|diamond|gemstone) weight|total weight)\s*[:–-]?\s*(\d+(?:\.\d+)?)\s*(?:ctw|ct)\b/i)?.[1];
   total=total??String(result.description||"").match(/(\d+(?:\.\d+)?)\s*(?:ctw|ct)\s+in total\b/i)?.[1];
   if(total!==undefined&&skuCt!==undefined&&Number(total)!==Number(skuCt))issues.push("Description total carat weight conflicts with SKU. Verify source details.");
   if(/\[(?:N|TBD|INSERT[^\]]*)\]/i.test(result.description||""))issues.push("Remove unresolved placeholders from the description.");
