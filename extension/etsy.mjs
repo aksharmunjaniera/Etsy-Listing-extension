@@ -46,8 +46,9 @@ export function livePayload(job,live){
   if(missing.length)throw Error("Missing Etsy settings: "+missing.join(", "));
   if(!["i_did","collective"].includes(live.who_made)||!whenMadeOptions.slice(1).some(x=>x[0]===live.when_made))throw Error("Complete who-made and when-made fields.");
   if(!Number.isFinite(Number(d.price))||Number(d.price)<=0||!/^\d+$/.test(String(d.quantity))||Number(d.quantity)<1||Number(d.quantity)>999)throw Error("Enter verified price and quantity (1-999); demo values cannot be used.");
+  const optional=Object.fromEntries(["return_policy_id","shop_section_id"].filter(k=>/^[1-9]\d*$/.test(String(live[k]??""))).map(k=>[k,live[k]]));
   const conflicts=sourceConflicts(p,r);if(conflicts.length)throw Error(conflicts.join(" | "));
-  return {sku:p.sku,category:p.category,title:r.title,description:r.description,tags:r.tags,materials:p.materials||"",price:d.price,quantity:d.quantity,taxonomy_id:live.taxonomy_id,shipping_profile_id:live.shipping_profile_id,readiness_state_id:live.readiness_state_id,who_made:live.who_made,when_made:live.when_made,confirm:true};
+  return {sku:p.sku,category:p.category,title:r.title,description:r.description,tags:r.tags,materials:p.materials||"",price:d.price,quantity:d.quantity,taxonomy_id:live.taxonomy_id,shipping_profile_id:live.shipping_profile_id,readiness_state_id:live.readiness_state_id,who_made:live.who_made,when_made:live.when_made,...optional,confirm:true};
 }
 export async function encodeImages(images){
   return Promise.all(images.map(async im=>{

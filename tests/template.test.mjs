@@ -1,5 +1,5 @@
 import test from "node:test";import assert from "node:assert/strict";
-import {draftMediaOrder,identifiableMedia,standardDescription,materialRows,templateDetails,parseLengths,mediaOrder,referenceEligibility,referencePayload} from "../extension/template.mjs";
+import {draftMediaOrder,identifiableMedia,standardDescription,materialRows,templateDetails,parseLengths,mediaOrder} from "../extension/template.mjs";
 import {parseVariants} from "../extension/logic.mjs";
 import {sourceConflicts} from "../extension/etsy.mjs";
 test("ERA six material variants use input prices and same quantity",()=>{
@@ -20,19 +20,6 @@ test("lengths and photo order",()=>{
 test("reference error is blocked",()=>{
  let p={sku:"EJB7008-5.0CT-14K-YG",category:"Bracelets",name:"Tennis Bracelet",images:[]};
  assert.equal(sourceConflicts(p,{description:"4.29 ctw in total. [N] diamonds"}).length,2);
-});
-
-test("reference only allowed for matching bracelet taxonomy",()=>{
- const ref={listing_id:"4646882900",shop_id:"10",taxonomy_id:1681,attributes:[{property_id:308,values:["Diamond"]}]};
- assert.equal(referenceEligibility("Rings",1681,ref).canCopy,false);
- assert.equal(referenceEligibility("Bracelets",1682,ref).canCopy,false);
- assert.equal(referenceEligibility("Bracelets",1681,null).canCopy,false);
- assert.equal(referenceEligibility("Bracelets",1681,{...ref,attributes:[]}).canCopy,false);
- assert.equal(referenceEligibility("Bracelets","1681",ref).canCopy,true);
- assert.deepEqual(referencePayload("Rings",123,ref,false),{reference_attributes:false});
- assert.deepEqual(referencePayload("Bracelets",1681,null,false),{reference_attributes:false});
- assert.throws(()=>referencePayload("Rings",123,ref,true),/bracelets only/);
- assert.equal(referencePayload("Bracelets",1681,ref,true).reference_attributes,true);
 });
 
 test("ERA description uses plain-text category heading and bullets",()=>{

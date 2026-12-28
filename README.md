@@ -2,7 +2,11 @@
 
 **Templates:** save any product or New listing form as a template, or use Duplicate. SKU, photos, video, photo classification and confirmations are never copied. Cloud backup of templates needs the updated backend.
 
-**Categories and variations:** Bangles and Chains are supported, Etsy attributes are matched for every jewellery category, and Review can build variations from ticked metals and sizes. **Preview Etsy attributes** and the wider matching need the updated backend.
+**Faster entry:** New listing and Review share one variation builder: tick gold purities, colours, other metals and sizes, and enter one price per purity. Usual sizes are remembered per category. Typed rows are under Advanced. Products and templates made with the former six-material switch still open. **Fill from photos and notes** asks Gemini for suggestions that you accept one by one; it never suggests weight, purity, origin or certificates that your notes do not state. An unfinished New listing form is kept in this browser and offered on Overview. One template per category can be the default for new listings.
+
+**Return policy and shop section:** Settings loads both from Etsy. Save one default return policy and one section per category; both can be changed in Review and are checked against the shop before a draft is created. This replaces the bracelet reference import described in the historical notes below, and needs the updated backend.
+
+**Categories and variations:** Bangles and Chains are supported, and Etsy attributes are matched for every jewellery category. **Preview Etsy attributes** and the wider matching need the updated backend.
 
 **Names and deletion:** once Etsy is connected, category and profile fields show names instead of IDs. **Delete** removes only the local product; Etsy drafts, backend history and cloud backups stay, and a backed-up SKU cannot be backed up again under a new record.
 

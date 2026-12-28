@@ -1,10 +1,9 @@
 import {categoryInfo} from "./categories.mjs";
-export const REFERENCE_ID="4646882900";
 export const METALS=["14K Yellow Gold","14K Rose Gold","14K White Gold","18K Yellow Gold","18K Rose Gold","18K White Gold"];
 export function materialRows(sku,p14,p18,qty){
   const base=String(sku).trim().replace(/-(?:14K|18K)-(?:YG|RG|WG)$/i,"");
   if(!/^[\w.-]{1,72}$/.test(base))throw Error("Enter a valid base SKU (max 72 characters).");
-  if(![p14,p18].every(v=>Number.isFinite(Number(v))&&Number(v)>0&&Number(v)<1e8))throw Error("Enter verified 14K and 18K prices; reference prices are never copied.");
+  if(![p14,p18].every(v=>Number.isFinite(Number(v))&&Number(v)>0&&Number(v)<1e8))throw Error("Enter verified 14K and 18K prices.");
   if(!/^\d+$/.test(String(qty))||Number(qty)<1||Number(qty)>999)throw Error("Quantity must be 1-999; enter quantity (not the 18K price).");
   return METALS.map((m,i)=>base+"-"+m.slice(0,3)+"-"+["YG","RG","WG"][i%3]+" | "+m+" | "+Number(i<3?p14:p18)+" | "+qty).join("\n");
 }
@@ -38,21 +37,6 @@ export function mediaOrder(images){
  return c+(i.kind==="generated"||/model|lifestyle|on.hand|on.wrist/i.test(n)?1:0);
  };
  return [...images].sort((a,b)=>rank(a)-rank(b)|| (a.kind==="original"?-1:0)-(b.kind==="original"?-1:0));
-}
-
-// Product creation and the six-material template do not depend on importing a reference.
-export function referenceEligibility(category,taxonomy,ref){
- const bracelet=category==="Bracelets";
- const imported=ref?.listing_id===REFERENCE_ID&&/^\d+$/.test(String(ref?.taxonomy_id))&&Number(ref.taxonomy_id)>0;
- const matches=!!(bracelet&&imported&&String(taxonomy)===String(ref.taxonomy_id));
- const canCopy=matches&&Array.isArray(ref.attributes)&&ref.attributes.length>0;
- const message=!bracelet?"Reference attributes are for bracelets only. This product can continue without them.":!imported?"Optional: import the reference in Settings to copy its matching attributes.":!matches?"The selected Etsy taxonomy differs from the reference. Continue without reference attributes.":!canCopy?"No supported attributes were returned. Continue without them.":"Optional: confirm only if all imported attributes apply to this product.";
- return {bracelet,matches,canCopy,message};
-}
-export function referencePayload(category,taxonomy,ref,selected){
- const status=referenceEligibility(category,taxonomy,ref);
- if(selected&&!status.canCopy)throw Error(status.message);
- return status.matches?{reference_settings:true,reference_shop:ref.shop_id,reference_snapshot:ref,reference_attributes:!!selected}:{reference_attributes:false};
 }
 
 export function draftMediaOrder(images){

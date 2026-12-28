@@ -28,6 +28,8 @@ try{
      if(path==="/status")return Response.json({connected:true,shop:{shop_id:"1"}});
      if(path==="/shipping")return Response.json({results:[{shipping_profile_id:2,title:"Ship A"}]});
      if(path==="/processing")return Response.json({results:[{readiness_state_id:3,readiness_state:"made_to_order"}]});
+     if(path==="/return-policies")return Response.json({results:[{return_policy_id:4,accepts_returns:true,return_deadline:30}]});
+     if(path==="/sections")return Response.json({results:[{shop_section_id:5,title:"Rings"}]});
      if(path==="/taxonomy")return Response.json({results:[{id:9,name:"Jewelry",children:[{id:1,name:"Rings"}]}]});
      if(path==="/drafts"&&init.method==="POST")draftPosts.push(JSON.parse(init.body));
      return Response.json({id:"mock",status:"created",listing_id:"123"});
@@ -53,14 +55,14 @@ try{
    if(draftPosts.length)throw Error("Local test submitted to Etsy");
    const photo=document.querySelector("#reviewPhotos select");
    photo.value="original";photo.dispatchEvent(new Event("change"));
-   for(const [id,value] of Object.entries({liveTaxonomy:"1",liveShipping:"2",liveProcessing:"3",liveWho:"i_did",liveWhen:"made_to_order",title:"Reviewed gold ring"}))el(id).value=value;
+   for(const [id,value] of Object.entries({liveTaxonomy:"1",liveShipping:"2",liveProcessing:"3",liveWho:"i_did",liveWhen:"made_to_order",liveReturn:"4",liveSection:"5",title:"Reviewed gold ring"}))el(id).value=value;
    el("liveReviewConfirm").checked=true;
    el("createEtsy").click();el("createEtsy").click();
  })()`);
  await sleep(800);
- if(!await evaljs("draftPosts.length===1 && draftPosts[0].title==='Reviewed gold ring' && document.getElementById('createEtsy').disabled"))throw Error("Expected one reviewed draft: "+await evaljs("document.getElementById('notice').textContent"));
+ if(!await evaljs("draftPosts.length===1 && draftPosts[0].title==='Reviewed gold ring' && draftPosts[0].return_policy_id==='4' && draftPosts[0].shop_section_id==='5' && document.getElementById('createEtsy').disabled"))throw Error("Expected one reviewed draft: "+await evaljs("document.getElementById('notice').textContent"));
  await evaljs(`(()=>{
-   const el=id=>document.getElementById(id);
+   window.confirm=()=>true;const el=id=>document.getElementById(id);
    el("reviewTemplateName").value="Ring base";el("saveReviewTemplate").click();
    el("duplicateProduct").click();
  })()`);
@@ -83,14 +85,14 @@ try{
  await evaljs(`(async()=>{let {list,put}=await import('./store.mjs');const j=(await list())[0];delete j.etsyJob;j.status="review";await put(j)})()`);
  await evaljs(`document.querySelector('nav [data-page="home"]').click()`);await sleep(400);
  await evaljs(`document.querySelector("#jobs button").click()`);await sleep(500);
- if(!await evaljs(`(()=>{window.confirm=()=>true;const el=id=>document.getElementById(id),chip=(box,text)=>[...el(box).children].find(b=>b.textContent===text).click();
-   chip("metalChips","Sterling Silver");chip("sizeChips","US 6");chip("sizeChips","US 7");
-   const price=el("metalPrices").querySelector("input");price.value="80";price.dispatchEvent(new Event("input"));
-   el("builderQuantity").value="4";el("buildVariants").click();
-   return el("dimensions").value==="Material, Ring size"&&el("variants").value.split("\\n").length===2&&el("price").value==="80"&&!el("reviewMaterialTemplate").checked})()`))throw Error("Variation builder failed");
+ if(!await evaljs(`(()=>{window.confirm=()=>true;const el=id=>document.getElementById(id),chip=(box,text)=>[...el(box).querySelectorAll(".chips button")].find(b=>b.textContent===text).click();
+   const root="reviewBuilder";for(const text of ["14K","Yellow Gold","White Gold","US 6","US 7"])chip(root,text);
+   const price=[...el(root).querySelectorAll("label")].find(l=>l.textContent==="Price for 14K gold").querySelector("input");price.value="80";price.dispatchEvent(new Event("input"));
+   el("quantity").value="4";el("buildVariants").click();
+   return el("dimensions").value==="Material, Ring size"&&el("variants").value.split("\\n").length===4&&el("price").value==="80"})()`))throw Error("Variation builder failed");
  await evaljs(`(()=>{const t=document.getElementById("title");t.value="Edited & left";t.dispatchEvent(new Event("input",{bubbles:true}));document.querySelector('nav [data-page="home"]').click()})()`);await sleep(400);
  await evaljs(`document.querySelector("#jobs button").click()`);await sleep(500);
- if(!await evaljs(`document.getElementById("title").value==="Edited & left"&&document.getElementById("variants").value.split("\\n").length===2&&!document.getElementById("errorBar").open`))throw Error("Review edits must survive leaving the page");
+ if(!await evaljs(`document.getElementById("title").value==="Edited & left"&&document.getElementById("variants").value.split("\\n").length===4&&document.querySelectorAll("#reviewBuilder .chips [aria-pressed=true]").length===5&&!document.getElementById("errorBar").open`))throw Error("Review edits must survive leaving the page");
  await evaljs(`(()=>{window.confirm=()=>true;document.querySelector('nav [data-page="home"]').click()})()`);
  await sleep(400);
  await evaljs(`[...document.querySelectorAll("#jobs button")].find(b=>b.textContent==="Delete").click()`);
@@ -98,8 +100,3 @@ try{
  if(!await evaljs(`(async()=>{let {list}=await import('./store.mjs');return (await list()).length===0&&!document.querySelector("#jobs .job")})()`))throw Error("Delete failed");
  console.log("Browser smoke passed");
 }finally{socket?.close();proc.kill();await sleep(300);/* isolated temporary browser profile intentionally not recursively deleted */}
-
-
-
-
-
