@@ -1,10 +1,23 @@
-import {sameFamily} from "./categories.mjs";
+import {categoryLabel,sameFamily} from "./categories.mjs";
 // "2020_2026" means 2020 or later. Etsy renames it every year; the backend sends Etsy's current name.
 export const whenMadeOptions=[["","Select when made"],["made_to_order","Made to Order"],["2020_2026","2020 or later"],["2010_2019","2010–2019"]];
-function categoryOf(text){const x=String(text||"").toLowerCase();if(/\b(earrings?|hoops?)\b/.test(x))return "Earrings";if(/\bbangles?\b/.test(x))return "Bangles";if(/\bbracelets?\b/.test(x))return "Bracelets";if(/\brings?\b/.test(x))return "Rings";if(/\bnecklaces?\b/.test(x))return "Necklaces";if(/\bpendants?\b/.test(x))return "Pendants";if(/\bchains?\b/.test(x))return "Chains";return ""}
+const words={Earrings:/\b(earrings?|hoops?)\b/,Anklets:/\b(anklets?|ankle (bracelets?|chains?))\b/,Bangles:/\bbangles?\b/,Bracelets:/\bbracelets?\b/,Rings:/\brings?\b/,Necklaces:/\bnecklaces?\b/,Pendants:/\bpendants?\b/,Chains:/\bchains?\b/};
+// Every category a text names. "Spring ring clasp" and "jump ring" are parts, not products.
+function categoriesIn(text){
+  const x=String(text||"").toLowerCase().replace(/\b(?:spring|jump|split|bolt)[ -]rings?\b|\bring[ -]clasps?\b/g," ");
+  return Object.keys(words).filter(name=>words[name].test(x));
+}
+// The words cannot prove a mistake, so the seller may confirm the category. The answer holds for this category and these words only.
+export function categoryConflict(product,result={}){
+  const base=product.category;if(["Other","Sets"].includes(base))return null;
+  const found=[["the product name",product.name],["the title",result.title],["the AI suggestion",result.categorySuggestion]].flatMap(([label,text])=>{const named=categoriesIn(text);return named.length&&!named.some(n=>sameFamily(n,base))?[[label,named]]:[]});
+  if(!found.length)return null;
+  const names=[...new Set(found.flatMap(x=>x[1]))].sort(),[checked,accepted=""]=String(product.categoryChecked||"").split(":");
+  if(checked===base&&names.every(n=>accepted.split(",").includes(n)))return null;
+  return {key:base+":"+names.join(","),message:"The product category is "+categoryLabel(base)+", but "+found.map(([label,named])=>label+" says "+named.map(categoryLabel).join(" and ")).join(", ")+"."};
+}
 export function sourceConflicts(product,result={}){
-  const issues=[],base=product.category,source=categoryOf(product.name),suggested=categoryOf(result.categorySuggestion),title=categoryOf(result.title);
-  for(const [field,value] of [["Product name",source],["AI category suggestion",suggested],["Listing title",title]])if(value&&base!=="Other"&&!sameFamily(value,base))issues.push(field+" indicates "+value+" but selected product category is "+base+". Correct the source and regenerate.");
+  const issues=[];
   const carat=text=>String(text||"").match(/(?:^|[^\d.])(\d+(?:\.\d+)?)\s*(?:ctw|ct)(?![a-z])/i)?.[1];
   const skuCt=carat(product.sku);
   let total=String(result.description||"").match(/(?:total (?:carat weight|diamond weight)|total weight)\s*[:–-]?\s*(\d+(?:\.\d+)?)\s*(?:ctw|ct)\b/i)?.[1];
@@ -47,13 +60,13 @@ export function livePayload(job,live){
   if(!["i_did","collective"].includes(live.who_made)||!whenMadeOptions.slice(1).some(x=>x[0]===live.when_made))throw Error("Complete who-made and when-made fields.");
   if(!Number.isFinite(Number(d.price))||Number(d.price)<=0||!/^\d+$/.test(String(d.quantity))||Number(d.quantity)<1||Number(d.quantity)>999)throw Error("Enter verified price and quantity (1-999); demo values cannot be used.");
   const optional=Object.fromEntries(["return_policy_id","shop_section_id"].filter(k=>/^[1-9]\d*$/.test(String(live[k]??""))).map(k=>[k,live[k]]));
-  const conflicts=sourceConflicts(p,r);if(conflicts.length)throw Error(conflicts.join(" | "));
+  const category=categoryConflict(p,r),conflicts=[...(category?[category.message+" Correct it or confirm the category."]:[]),...sourceConflicts(p,r)];if(conflicts.length)throw Error(conflicts.join(" | "));
   return {sku:p.sku,category:p.category,title:r.title,description:r.description,tags:r.tags,materials:p.materials||"",price:d.price,quantity:d.quantity,taxonomy_id:live.taxonomy_id,shipping_profile_id:live.shipping_profile_id,readiness_state_id:live.readiness_state_id,who_made:live.who_made,when_made:live.when_made,...optional,confirm:true};
 }
 export async function encodeImages(images){
   return Promise.all(images.map(async im=>{
     let bytes=new Uint8Array(await im.blob.arrayBuffer()),binary="";
     for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode(...bytes.subarray(i,i+16384));
-    return {name:im.name,mime:im.mime,kind:im.kind,data:btoa(binary)}
+    return {name:im.name,mime:im.mime,kind:im.kind,...(im.alt?{alt:im.alt}:{}),...(im.altBy?{altBy:im.altBy}:{}),data:btoa(binary)}
   }))
 }

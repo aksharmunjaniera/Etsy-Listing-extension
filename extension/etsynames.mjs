@@ -1,3 +1,4 @@
+import {categoryInfo} from "./categories.mjs";
 // Readable names for the Etsy ID fields. The stored values remain the IDs.
 export function taxonomyLeaves(rows=[],parent=""){
   return rows.flatMap(r=>r.children?.length?taxonomyLeaves(r.children,parent+r.name+" / "):[[String(r.id),parent+r.name]]);
@@ -13,16 +14,17 @@ export const policyNames=(rows=[])=>rows.filter(r=>r.return_policy_id!=null).map
 export const sectionNames=(rows=[])=>rows.filter(r=>r.shop_section_id!=null).map(r=>[String(r.shop_section_id),r.title||"Section "+r.shop_section_id]);
 // Path parts of an Etsy category, so "Jewelry / Rings / Bands" belongs to Rings but not to Earrings.
 const parts=label=>label.toLowerCase().split(" / ");
+const belongs=(label,category)=>parts(label).some(p=>p===category.toLowerCase()||p===categoryInfo(category).also);
 const jewellery=label=>/jewelry|jewellery/i.test(label);
 // Only a clear match is suggested: one category or section of that name. Everything else is the seller's choice.
 export function suggestMatch(category,leaves=[],sections=[]){
-  const name=category.toLowerCase(),own=category==="Other"?[]:leaves.filter(([,label])=>jewellery(label)&&parts(label).includes(name));
-  const exact=own.filter(([,label])=>parts(label).at(-1)===name),one=list=>list.length===1?list[0][0]:"";
+  const name=category.toLowerCase(),own=category==="Other"?[]:leaves.filter(([,label])=>jewellery(label)&&belongs(label,category));
+  const exact=own.filter(([,label])=>belongs(parts(label).at(-1),category)),one=list=>list.length===1?list[0][0]:"";
   const word=new RegExp("\\b"+name.replace(/s$/,"")+"s?\\b","i");
   return {taxonomy_id:one(exact)||one(own),shop_section_id:category==="Other"?"":one(sections.filter(([,title])=>word.test(title)))};
 }
 export function choices(list=[],current="",category="",kind=""){
-  const own=([,label])=>parts(label).includes(category.toLowerCase());
+  const own=([,label])=>belongs(label,category);
   let shown=list;
   if(kind==="taxonomy"&&category!=="Other"){shown=list.filter(([,label])=>jewellery(label));shown=[...shown.filter(own),...shown.filter(x=>!own(x))]}
   if(!current||shown.some(([id])=>id===current))return shown;

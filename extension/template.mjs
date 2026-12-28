@@ -1,4 +1,6 @@
-import {categoryInfo} from "./categories.mjs";
+import {CATEGORIES,categoryInfo} from "./categories.mjs";
+const headings=Object.values(CATEGORIES).map(c=>c.heading).join("|");
+const inlineHeading=new RegExp("([.!?])\\s+(?:"+headings+")[ \\t]*:?","gi"),headingLine=new RegExp("^(?:"+headings+")\\s*:?$","i"),spacedHeading=new RegExp("\\n+("+headings+")\\n","g");
 export const METALS=["14K Yellow Gold","14K Rose Gold","14K White Gold","18K Yellow Gold","18K Rose Gold","18K White Gold"];
 export function materialRows(sku,p14,p18,qty){
   const base=String(sku).trim().replace(/-(?:14K|18K)-(?:YG|RG|WG)$/i,"");
@@ -9,11 +11,11 @@ export function materialRows(sku,p14,p18,qty){
 }
 export function standardDescription(value,category){
  const heading=categoryInfo(category).heading;
- return String(value||"").replace(/\r\n/g,"\n").replace(/([.!?])\s+(?:product|bracelet|bangle|ring|earring|necklace|pendant|chain) details[ \t]*:?/gi,"$1\n\n"+heading).split("\n").map(line=>{
+ return String(value||"").replace(/\r\n/g,"\n").replace(inlineHeading,"$1\n\n"+heading).split("\n").map(line=>{
    const plain=line.replace(/^\s*#{1,6}\s*/,"").replace(/\*\*([^*]+)\*\*/g,"$1").trim();
-   if(/^(?:product|bracelet|bangle|ring|earring|necklace|pendant|chain) details\s*:?$/i.test(plain))return heading;
+   if(headingLine.test(plain))return heading;
    return plain.replace(/^(?:[-*]|\d+\.)\s+/,"• ");
- }).join("\n").replace(/\n+((?:Bracelet|Bangle|Ring|Earring|Necklace|Pendant|Chain|Product) Details)\n/g,"\n\n$1\n").replace(/\n{3,}/g,"\n\n").trim();
+ }).join("\n").replace(spacedHeading,"\n\n$1\n").replace(/\n{3,}/g,"\n\n").trim();
 }
 export function parseLengths(str){
  const options=String(str||"").split(",").map(x=>x.trim()).filter(Boolean);

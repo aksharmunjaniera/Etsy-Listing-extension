@@ -1,20 +1,21 @@
 import {parseLengths,mediaOrder,draftMediaOrder} from "./template.mjs";
 import {validateProduct,cleanResult,verifyDraft,accepted,kinds,statusLabels,productIssues,draftIssues,autofillSaleDetails,localSimulationDetails,normalizedResult,materialsProblem} from "./logic.mjs";
 import {parseVariants} from "./logic.mjs";
-import {localApi,backendUrl,livePayload,encodeImages,whenMadeOptions,sourceConflicts} from "./etsy.mjs";
+import {localApi,backendUrl,livePayload,encodeImages,whenMadeOptions,sourceConflicts,categoryConflict} from "./etsy.mjs";
 import * as db from "./store.mjs";
-import {generate,suggestDetails,DEFAULT_SHIPPING_NOTE} from "./ai.mjs";
-import {preparePhotos,moveItem} from "./photos.mjs";
+import {generate,generatePart,suggestDetails,addUsage,activeModel,MODELS,DEFAULT_SHIPPING_NOTE} from "./ai.mjs";
+import {preparePhotos,moveItem,altText,applyAltTexts,MAX_ALT} from "./photos.mjs";
+import {tagEditor} from "./tags.mjs";
 import {taxonomyLeaves,profileNames,policyNames,sectionNames,choices,suggestMatch} from "./etsynames.mjs";
-import {categoryNames,categoryInfo} from "./categories.mjs";
+import {categoryNames,categoryInfo,categoryLabel} from "./categories.mjs";
 import {hasChoices,readVariants} from "./variants.mjs";
 import {createBuilder} from "./builder.mjs";
 import {buildPreset,applyVariantSku,mergeTemplates,currentDetails,presetChoices,defaultTemplate,toggleDefault} from "./presets.mjs";
 import {recordError,loadErrors,clearErrorHistory} from "./errors.mjs";
 const $=id=>document.getElementById(id),el=(tag,text,cls)=>{let n=document.createElement(tag);if(text!==undefined&&text!==null)n.textContent=text;if(cls)n.className=cls;return n};
-let state={images:[],job:null,mode:"mock",model:"gemini-3.1-flash-lite",consent:false,key:"",busy:false,photosUrls:[],saleDefaults:{},backendKey:"",backendOrigin:"http://127.0.0.1:8765",etsyDefaults:{mapping:{}},etsyStatus:null,templates:[],preset:null,names:{},usualSizes:{},tried:false,typed:false,auto:false};
+let state={images:[],job:null,mode:"mock",model:MODELS[0].id,photoDetail:"",consent:false,key:"",busy:false,photosUrls:[],saleDefaults:{},backendKey:"",backendOrigin:"http://127.0.0.1:8765",etsyDefaults:{mapping:{}},etsyStatus:null,templates:[],preset:null,names:{},usualSizes:{},tried:false,typed:false,auto:false};
 let recentErrors=[],jobErrors=[];
-for(const select of [$("create").elements.category,$("editProductCategory")])for(const name of categoryNames)select.append(new Option(name,name));
+for(const select of [$("create").elements.category,$("editProductCategory")])for(const name of categoryNames)select.append(new Option(categoryLabel(name),name));
 function factsHint(){$("create").elements.facts.placeholder="Verified details: "+categoryInfo($("create").elements.category.value).facts+"."}
 $("create").addEventListener("reset",()=>setTimeout(factsHint));factsHint();
 for(const id of ["liveWhen","etsyDefaultWhen"])for(const [value,label] of whenMadeOptions)$(id).append(new Option(label,value));
@@ -63,7 +64,7 @@ function flushReview(){
 window.addEventListener("pagehide",flushReview);document.addEventListener("visibilitychange",()=>{if(document.hidden)flushReview()});
 function showStatus(j){$("reviewStatus").textContent=statusLabels[j.status]||j.status;$("reviewStatus").className="pill "+statusClass(j.status)}
 function fieldTarget(field,section){
-  return section==="new"?($("create").elements.namedItem(field)||$(field)):field==="photos"?$("reviewPhotos"):$(sourceFields[field])||$(field)||$("sourceFacts");
+  return section==="new"?($("create").elements.namedItem(field)||$(field)):field==="photos"?$("reviewPhotos"):field==="tags"?$("tagInput"):$(sourceFields[field])||$(field)||$("sourceFacts");
 }
 // Opens every closed part around a field and goes to it.
 function goTo(target){
@@ -101,7 +102,7 @@ $("reviewTodo").onclick=()=>goTo(fieldTarget(reviewTodo()[0]?.field,"review"));
 // Finished sections start closed. Generated text always starts open until a draft exists, because it must be read.
 function arrangeReview(j){const counts=showTodo();for(const id of Object.keys(reviewCards))$(id).open=!!counts[id]||id==="contentCard"&&!j.etsyJob}
 // Names the first open point instead of sending an incomplete draft.
-function readyForDraft(){const [first]=reviewTodo();if(!first)return true;goTo(fieldTarget(first.field,"review"));notice(first.message,true,false);return false}
+function readyForDraft(){if(state.writing){notice("Wait for the new text, then create the draft.",true,false);return false}const [first]=reviewTodo();if(!first)return true;goTo(fieldTarget(first.field,"review"));notice(first.message,true,false);return false}
 function updateErrorBar(expand=false){
   syncNames();const section=currentPage();let issues=[];
   // A form that was never submitted lists what it needs, without marking it as wrong.
@@ -113,7 +114,9 @@ function updateErrorBar(expand=false){
     if(state.mode==="gemini"&&!state.consent)issues.push({field:"settings",message:"Enable consent to send product data to Gemini in Settings."});
   }
   if(section==="review"&&state.job?.result){
-    const {r,details}=reviewValues(),product={...state.job.product,materials:$("editProductMaterials").value};let test=localSimulationDetails(details);issues=draftIssues(product,r,test.details);if(sourceChanged(product))issues.push({field:"facts",message:"Product details changed. Click Save corrected source and regenerate."});issues.push(...sourceConflicts(state.job.product,r).map(message=>({field:"sourceFacts",message})));$("fixtureNotice").hidden=!test.demoFields.length;$("fixtureNotice").textContent=test.demoFields.length?"DEMO ONLY: Local test fills missing "+test.demoFields.join(", ")+". Actual values remain blank. Add verified sale values before manual listing.":"";
+    const {r,details}=reviewValues(),product={...state.job.product,materials:$("editProductMaterials").value};let test=localSimulationDetails(details);issues=draftIssues(product,r,test.details);if(sourceChanged(product))issues.push({field:"facts",message:"Product details changed. Click Save corrected source and regenerate."});const conflict=state.job.etsyJob&&!retryEligible(state.job.etsyJob)?null:categoryConflict(state.job.product,r);
+    $("categoryNotice").hidden=!conflict;if(conflict){$("categoryText").textContent=conflict.message+" Confirm the category, or correct it under Product source.";issues.push({field:"acceptCategory",message:conflict.message})}
+    issues.push(...sourceConflicts(state.job.product,r).map(message=>({field:"sourceFacts",message})));$("fixtureNotice").hidden=!test.demoFields.length;$("fixtureNotice").textContent=test.demoFields.length?"DEMO ONLY: Local test fills missing "+test.demoFields.join(", ")+". Actual values remain blank. Add verified sale values before manual listing.":"";
   }
   if(section==="review"){reviewIssues=issues;showTodo()}
   $("validationErrors").replaceChildren();
@@ -192,6 +195,12 @@ function photoList(images,target,editable){
       const select=el("select");select.setAttribute("aria-label","Photo type");
       for(const [v,l] of kinds){let opt=el("option",l);opt.value=v;select.append(opt)}
       select.value=im.kind;select.onchange=()=>{im.kind=select.value;photosChanged(images,target)};detail.append(genuine,select);
+      if(target.id==="reviewPhotos"){
+        const alt=el("input");alt.value=im.alt||"";alt.maxLength=MAX_ALT;alt.placeholder=altText(state.job.product,{...im,alt:""});alt.setAttribute("aria-label","Alt text for photo "+(i+1));alt.title="Alt text: describes the photo to buyers who cannot see it. Left empty, the grey text is used.";
+        // A draggable row would swallow text selection with the mouse.
+        alt.onpointerdown=()=>{row.draggable=false};alt.onblur=()=>{row.draggable=true};
+        alt.oninput=()=>{im.alt=alt.value;delete im.altBy};detail.append(alt);
+      }
       const actions=el("div",null,"photo-actions"),first=el("button","★","secondary"),up=el("button","↑","secondary"),del=el("button","Remove","secondary");
       first.type=up.type=del.type="button";first.disabled=up.disabled=i===0;first.title="Make primary photo";first.setAttribute("aria-label","Make primary photo");up.title="Move image earlier";
       first.onclick=()=>{moveItem(images,i,0);photosChanged(images,target)};
@@ -201,7 +210,7 @@ function photoList(images,target,editable){
       row.ondragstart=e=>{e.dataTransfer.setData("text/era-photo",target.id+":"+i);e.dataTransfer.effectAllowed="move"};
       row.ondragover=e=>{if(e.dataTransfer.types.includes("text/era-photo"))e.preventDefault()};
       row.ondrop=e=>{const [from,index]=e.dataTransfer.getData("text/era-photo").split(":");if(from!==target.id)return;e.preventDefault();moveItem(images,Number(index),i);photosChanged(images,target)};
-    }else{detail.append(el("small",kinds.find(x=>x[0]===im.kind)?.[1]||im.kind));row.append(picture,detail)}
+    }else{detail.append(el("small",[kinds.find(x=>x[0]===im.kind)?.[1]||im.kind,im.alt].filter(Boolean).join(" · ")));row.append(picture,detail)}
     target.append(row)
   }
 }
@@ -231,6 +240,7 @@ function showGeneration(text,id=""){
 }
 $("generationOpen").onclick=()=>openJob($("generation").dataset.job);
 const viewing=id=>!$("review").hidden&&state.job?.id===id;
+const aiSettings=details=>({mode:state.mode,key:state.key,model:state.model,photoDetail:state.photoDetail,consent:state.consent,details,shippingNote:state.saleDefaults.shippingNote??DEFAULT_SHIPPING_NOTE});
 async function run(job){
   if(state.busy)throw Error("Another product is already generating in this panel.");
   state.busy=true;acted=false;$("start").disabled=true;
@@ -238,8 +248,8 @@ async function run(job){
   try{
     await db.update(job.id,s=>{s.status="generating";s.error=""});showGeneration("Generating "+sku+"… You can keep working.");
     if(viewing(job.id))await openJob(job.id);else if(!$("home").hidden)refresh();
-    const made=await generate(job.product,{mode:state.mode,key:state.key,model:state.model,consent:state.consent,details:job.details,shippingNote:state.saleDefaults.shippingNote??DEFAULT_SHIPPING_NOTE},ctrl.signal);
-    await db.update(job.id,s=>{if(s.etsyDetails)s.etsyDetails.confirm=false;Object.assign(s,{result:made.result,usage:made.usage,generationMode:state.mode,error:"",status:"review"})});
+    const made=await generate(job.product,aiSettings(job.details),ctrl.signal);
+    await db.update(job.id,s=>{if(s.etsyDetails)s.etsyDetails.confirm=false;applyAltTexts(s.product.images,job.product.images,made.altTexts);Object.assign(s,{result:made.result,usage:made.usage,generationMode:state.mode,error:"",status:"review"})});
   }catch(e){
     failure=e.name==="AbortError"?"Generation timed out. Retry when ready.":String(e.message).slice(0,400);
     await db.update(job.id,s=>{s.status="error";s.error=failure}).catch(()=>{});
@@ -271,7 +281,45 @@ $("create").onsubmit=async e=>{
     await db.add(job);emptyForm();await run(job);
   }catch(err){notice(err.name==="ConstraintError"?"This SKU already exists. Open it from Overview.":err.message,true)}
 };
-function counts(){$("titleCount").textContent=$("title").value.length+"/140";$("tagCount").textContent=$("tags").value.split("\n").filter(x=>x.trim()).length+"/13"}
+// Replaces only the title, the description or the tags. The rest of the listing is not touched.
+async function newPart(part,button){
+  const j=state.job,shown=()=>part==="tags"?$("tags").value.split("\n").map(x=>x.trim()).filter(Boolean):$(part).value;
+  if(state.busy)throw Error("Wait until the current generation finishes.");
+  if(!j?.result)throw Error("Generate listing content first.");
+  if(submitting||j.etsyJob&&!retryEligible(j.etsyJob))throw Error("This listing was already sent to Etsy.");
+  if(sourceChanged(j.product))throw Error("Product details changed. Click Save source and generate new text instead.");
+  const show=value=>{$(part).value=[].concat(value).join("\n");$("liveReviewConfirm").checked=false;$(part).dispatchEvent(new Event("input",{bubbles:true}))};
+  state.busy=state.writing=true;button.disabled=$("start").disabled=true;button.textContent="Writing…";
+  const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),60000);
+  try{
+    const {r,details}=reviewValues(),made=await generatePart(part,j.product,r,aiSettings(details),ctrl.signal);
+    // The seller may have opened something else meanwhile. Then the text goes straight to the saved product.
+    await flushReview();const here=viewing(j.id);
+    const saved=await db.update(j.id,s=>{
+      if(made.usage)s.usage=addUsage(s.usage,made.usage);
+      if(here||!s.result)return;
+      s.result[part]=made.value;if(s.etsyDetails)s.etsyDetails.confirm=false;if(["simulated","prepared"].includes(s.status))s.status="review";
+    });
+    if(!saved)return;
+    if(!here){showGeneration(j.product.sku+": the new "+part+(part==="tags"?" are":" is")+" ready.",j.id);return}
+    const before=shown(),undo=el("button","Undo","secondary small undo");undo.type="button";undo.onclick=()=>{show(before);undo.remove()};
+    state.job.usage=saved.usage;showNotes(state.job);button.parentElement.querySelectorAll('.undo[data-part="'+part+'"]').forEach(n=>n.remove());undo.dataset.part=part;button.after(undo);
+    show(made.value);
+  }catch(e){throw e.name==="AbortError"?Error("Gemini did not answer in time. Try again."):e}
+  finally{clearTimeout(timer);state.busy=state.writing=false;button.textContent="New "+part;$("start").disabled=false;button.disabled=false;if(state.job)lockReview(state.job)}
+}
+document.querySelectorAll("[data-new]").forEach(b=>b.onclick=()=>newPart(b.dataset.new,b).catch(e=>notice(e.message,true)));
+$("acceptCategory").onclick=async()=>{try{
+  const j=state.job,key=categoryConflict(j.product,reviewValues().r)?.key;if(!key)return;
+  j.product.categoryChecked=key;await db.update(j.id,s=>{s.product.categoryChecked=key});updateErrorBar();
+}catch(e){notice(e.message,true)}};
+const tagChips=tagEditor({list:$("tagChips"),input:$("tagInput"),counter:$("tagSize"),add:$("tagAdd"),source:$("tags")});
+function showNotes(job){
+  const r=job.result||{};
+  $("suggestions").textContent=[r.attributes?"Suggested attributes: "+r.attributes:"",r.observations,...(r.warnings||[]),job.usage?.totalTokenCount?"AI: "+job.usage.totalTokenCount.toLocaleString("en-US")+" tokens":""].filter(Boolean).join("\n");
+  $("suggestions").hidden=!$("suggestions").textContent;
+}
+function counts(){tagChips.draw();$("titleCount").textContent=$("title").value.length+"/140";$("tagCount").textContent=$("tags").value.split("\n").filter(x=>x.trim()).length+"/13"}
 $("title").oninput=counts;$("tags").oninput=counts;
 const detailsFields=["price","quantity","production","shipping","dimensions","variants"];
 function onFormInput(){if($("notice").classList.contains("error"))$("notice").hidden=true;updateErrorBar()}
@@ -286,7 +334,7 @@ async function openJob(id){
   $("sourceFacts").textContent=job.product.facts;for(const [key,id] of Object.entries(sourceFields))$(id).value={...job.product,...job.sourceDraft}[key]||"";
   $("reviewError").textContent=job.error||"";$("reviewError").hidden=!job.error;
   let r=job.result||{};$("title").value=r.title||"";$("description").value=r.description||"";$("tags").value=(r.tags||[]).join("\n");
-  $("suggestions").textContent=[r.categorySuggestion?"Suggested category: "+r.categorySuggestion:"",r.attributes?"Suggested attributes: "+r.attributes:"",r.observations,...(r.warnings||[]),job.usage?.totalTokenCount?"AI: "+job.usage.totalTokenCount.toLocaleString("en-US")+" tokens":""].filter(Boolean).join("\n");
+  showNotes(job);$("categoryNotice").hidden=true;tagChips.clear();document.querySelectorAll(".undo").forEach(n=>n.remove());
   for(const f of detailsFields)$(f).value=job.details?.[f]||"";
   $("sharedQuantity").checked=!!job.details.sharedQuantity;
   // The length list is offered only where an earlier version saved one; new products use sizes.
@@ -316,26 +364,33 @@ function copyText(j){let d=j.details||{},r=j.result;return [r.title,r.descriptio
 async function copy(text){await navigator.clipboard.writeText(text);notice("Copied for manual transfer.")}
 document.querySelectorAll("[data-copy]").forEach(b=>b.onclick=async()=>{try{await copy($(b.dataset.copy).value)}catch(e){notice("Clipboard unavailable; select and copy manually.",true)}});
 $("copyAll").onclick=async()=>{try{let j=await saveReview();await copy(copyText(j));if(!j.etsyJob)await db.update(j.id,s=>{j.status=s.status="prepared"});showStatus(j)}catch(e){notice(e.message,true)}};
-$("export").onclick=async()=>{try{let j=await saveReview(),exported={product:{...j.product,images:j.product.images.map(({name,mime,kind})=>({name,mime,kind}))},listing:j.result,details:j.details,output:"manual-transfer only"};let url=URL.createObjectURL(new Blob([JSON.stringify(exported,null,2)],{type:"application/json"})),a=el("a");a.href=url;a.download=j.product.sku+"-listing.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);notice("Listing JSON downloaded (photos not included).")}catch(e){notice(e.message,true)}};
+$("export").onclick=async()=>{try{let j=await saveReview(),exported={product:{...j.product,images:j.product.images.map(im=>({name:im.name,mime:im.mime,kind:im.kind,alt:altText(j.product,im)}))},listing:j.result,details:j.details,output:"manual-transfer only"};let url=URL.createObjectURL(new Blob([JSON.stringify(exported,null,2)],{type:"application/json"})),a=el("a");a.href=url;a.download=j.product.sku+"-listing.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),3000);notice("Listing JSON downloaded (photos not included).")}catch(e){notice(e.message,true)}};
 // One save for every group. Nothing is stored when a value is wrong.
 const saleFields={price:"defaultPrice",quantity:"defaultQuantity",production:"defaultProduction",shipping:"defaultShipping",shippingNote:"descriptionShipping"};
 $("saveSettings").onclick=async()=>{try{
-  const wrong=(id,text)=>{goTo($(id));throw Error(text)},model=$("model").value.trim()||"gemini-3.1-flash-lite";
-  if(!/^[\w.-]+$/.test(model))wrong("model","Invalid model name.");
+  const wrong=(id,text)=>{goTo($(id));throw Error(text)},model=$("modelChoice").value||$("model").value.trim();
+  if(!/^[\w.-]+$/.test(model))wrong("model","Enter a valid model name.");
   const saleDefaults=Object.fromEntries(Object.entries(saleFields).map(([k,id])=>[k,$(id).value.trim()])),{price,quantity}=saleDefaults;
   if(price&&!(Number(price)>0))wrong("defaultPrice","Default price must be positive or blank.");
   if(quantity&&(!/^\d+$/.test(quantity)||Number(quantity)<1||Number(quantity)>999))wrong("defaultQuantity","Default quantity must be 1-999 or blank.");
   const byCategory=prefix=>Object.fromEntries(categoryNames.map(name=>[name,$(prefix+name).value.trim()]).filter(x=>x[1]));
   const etsyDefaults={...state.etsyDefaults,...Object.fromEntries(Object.entries(defaultFields).map(([k,id])=>[k,$(id).value.trim()])),mapping:byCategory("map"),sections:byCategory("section")};
-  const next={mode:$("mode").value,model,consent:$("consent").checked,saleDefaults,etsyDefaults},key=$("key").value.trim();
+  const next={mode:$("mode").value,model,photoDetail:$("photoDetail").value,consent:$("consent").checked,saleDefaults,etsyDefaults},key=$("key").value.trim();
   await chrome.storage.local.set(next);await chrome.storage.session.set({geminiKey:key});Object.assign(state,next,{key});
   showMode();showSetup();notice("Settings saved."+(state.mode==="mock"?" Demo mode is on: no AI is used.":""));
 }catch(e){notice(e.message,true)}};
 // Entering a key means the seller wants Gemini. Demo mode can still be chosen under Advanced afterwards.
 $("key").addEventListener("input",()=>{if($("key").value.trim())$("mode").value="gemini"});
 function showMode(){$("modeBadge").textContent=state.mode==="mock"?"Demo":"Gemini AI"}
+$("modelChoice").replaceChildren(...MODELS.map(m=>new Option(m.name,m.id)),new Option("Other model",""));
+$("modelChoice").onchange=()=>{
+  const m=MODELS.find(x=>x.id===$("modelChoice").value);$("modelLabel").hidden=!!m;$("modelNote").hidden=!m?.until;
+  if(m?.until)$("modelNote").textContent="Google keeps this model at least until "+new Date(m.until).toLocaleDateString("en-GB",{day:"numeric",month:"long",year:"numeric",timeZone:"UTC"})+". From then on the studio uses "+m.next+".";
+};
 function showSettings(){
-  $("mode").value=state.mode;$("model").value=state.model;$("key").value=state.key;$("consent").checked=!!state.consent;showMode();
+  const model=activeModel(state.model),listed=MODELS.some(m=>m.id===model);
+  $("modelChoice").value=listed?model:"";$("model").value=listed?"":model;$("modelChoice").onchange();$("photoDetail").value=state.photoDetail;
+  $("mode").value=state.mode;$("key").value=state.key;$("consent").checked=!!state.consent;showMode();
   for(const [k,id] of Object.entries(saleFields))$(id).value=state.saleDefaults[k]??(k==="shippingNote"?DEFAULT_SHIPPING_NOTE:"");
 }
 // Setup checklist: [text, finished, group, field]
@@ -361,7 +416,7 @@ function openNextStep(){
 }
 $("clearKey").onclick=async()=>{await chrome.storage.session.remove("geminiKey");state.key="";$("key").value="";showSetup();notice("Gemini key forgotten.")};
 $("applyDefaults").onclick=()=>{let {details}=reviewValues(),filled=autofillSaleDetails(state.saleDefaults,details);for(const field of detailsFields)$(field).value=filled[field]||"";reviewChanged();updateErrorBar();notice("Saved defaults applied only to blank fields.")};
-chrome.storage.local.get(["mode","model","consent","saleDefaults","usualSizes"]).then(async s=>{Object.assign(state,s);let k=await chrome.storage.session.get("geminiKey");state.key=k.geminiKey||"";showSettings();newBuilder.load($("create").elements.category.value,newBuilder.value());await restoreForm();refresh()}).catch(e=>notice(e.message,true));
+chrome.storage.local.get(["mode","model","photoDetail","consent","saleDefaults","usualSizes"]).then(async s=>{Object.assign(state,s);let k=await chrome.storage.session.get("geminiKey");state.key=k.geminiKey||"";showSettings();newBuilder.load($("create").elements.category.value,newBuilder.value());await restoreForm();refresh()}).catch(e=>notice(e.message,true));
 refreshHistory().catch(()=>{});
 window.addEventListener("focus",()=>{if(!$("home").hidden){refresh();syncDrafts()}else if(state.job&&state.job.id&&!$("review").hidden)db.get(state.job.id).then(j=>{if(j?.status==="simulated"&&state.job.status!=="simulated")openJob(j.id)})});
 
@@ -552,7 +607,7 @@ $("previewAttributes").onclick=async()=>{try{
 // ID fields show names once they are known; without names the ID box stays usable.
 const nameFields=[["newTaxonomy","taxonomy",()=>$("create").elements.category.value],["liveTaxonomy","taxonomy",()=>state.job?.product?.category],["liveShipping","shipping"],["etsyDefaultShipping","shipping"],["liveProcessing","processing"],["etsyDefaultProcessing","processing"],["liveReturn","returns"],["etsyDefaultReturn","returns"],["liveSection","sections"],...categoryNames.flatMap(name=>[["map"+name,"taxonomy",()=>name],["section"+name,"sections"]])];
 $("categoryMap").replaceChildren(...categoryNames.map(name=>{
-  const row=el("div",null,"map-row");row.append(el("strong",name));
+  const row=el("div",null,"map-row");row.append(el("strong",categoryLabel(name)));
   for(const [prefix,label] of [["map","Etsy category"],["section","Shop section"]]){const box=el("label",label),input=el("input");input.id=prefix+name;input.type="number";input.min="1";box.append(input);row.append(box)}
   return row;
 }));
@@ -561,7 +616,7 @@ function syncNames(){
     const input=$(id),list=state.names[kind]||[];let select=$(id+"Name");
     if(!select){
       if(!list.length)continue;
-      select=el("select");select.id=id+"Name";select.setAttribute("aria-label",(id.startsWith("map")||id.startsWith("section")?id.replace(/^(map|section)/,"")+": ":"")+(input.parentElement.textContent.trim()||kind));
+      select=el("select");select.id=id+"Name";select.setAttribute("aria-label",(id.startsWith("map")||id.startsWith("section")?categoryLabel(id.replace(/^(map|section)/,""))+": ":"")+(input.parentElement.textContent.trim()||kind));
       select.onchange=()=>{input.value=select.value;input.dispatchEvent(new Event("input",{bubbles:true}));syncNames()};input.after(select);
     }
     const group=category?.()||"",mapped=id==="newTaxonomy"?list.find(x=>x[0]===defaultsFor(group).taxonomy_id)?.[1]:"";
@@ -606,6 +661,7 @@ function retryEligible(job){return !!job&&!job.listing_id&&(job.status==="blocke
 function lockReview(j,redraw=false){
   const locked=!!j.etsyJob&&!retryEligible(j.etsyJob),photos=$("reviewPhotos");
   for(const id of [...Object.values(sourceFields),"correctSource","reviewAddPhotos","reviewVideo","removeVideo"])$(id).disabled=locked;
+  document.querySelectorAll("[data-new]").forEach(b=>{b.disabled=locked||!j.result||state.busy});
   if(redraw||photos.dataset.locked!==String(locked)){photos.dataset.locked=locked;photoList(j.product.images,photos,!locked)}
 }
 function updateRetryButton(j){lockReview(j);$("copyDiagnostics").hidden=!j.etsyJob;$("retryActual").hidden=!retryEligible(j.etsyJob);$("retryActual").disabled=!retryEligible(j.etsyJob);
@@ -707,7 +763,7 @@ async function submitActual(j,retry=false){
   if(j.etsyJob&&!retry)throw Error("Actual Etsy job already exists.");if(retry&&!retryEligible(j.etsyJob))throw Error("Retry is not allowed for this job.");
   await actualStatus();const p=livePayload(j,j.etsyDetails),v=parseVariants(j.details.variants,j.details.dimensions);
   Object.assign(p,{dimensions:v.dimensions,variants:v.rows,shared_quantity:!!j.details.sharedQuantity,length_options:j.product.category==="Bracelets"?parseLengths(j.details.lengthOptions):[],auto_attributes:j.product.category!=="Other",source_facts:j.product.facts});
-  p.images=await encodeImages(j.product.images);if(j.product.video)p.video=(await encodeImages([j.product.video]))[0];
+  p.images=(await encodeImages(j.product.images)).map((im,i)=>({...im,alt:altText(j.product,j.product.images[i])}));if(j.product.video)p.video=(await encodeImages([j.product.video]))[0];
   notice("Checking the settings with Etsy and sending the photos…");
   let job;
   try{job=await api(retry?"/drafts/"+j.etsyJob.id+"/retry":"/drafts",retry?{...p,confirmed_no_draft:true}:p)}
