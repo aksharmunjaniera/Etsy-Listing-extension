@@ -4,6 +4,8 @@
 
 **Faster entry:** New listing and Review share one variation builder: tick gold purities, colours, other metals and sizes, and enter one price per purity. Usual sizes are remembered per category. Typed rows are under Advanced. Products and templates made with the former six-material switch still open. **Fill from photos and notes** asks Gemini for suggestions that you accept one by one; it never suggests weight, purity, origin or certificates that your notes do not state. An unfinished New listing form is kept in this browser and offered on Overview. One template per category can be the default for new listings.
 
+**Review and Settings:** Review shows photos, text, price and variations, then Etsy settings. Finished sections start closed, and a fixed bar names the next open point and holds Create Etsy Draft. Local test, copy, export and diagnostics are under Advanced tools. Settings has four groups, one Save button, a setup checklist and one table for all category matches; suggested matches fill only blank fields and are stored only when you save.
+
 **Return policy and shop section:** Settings loads both from Etsy. Save one default return policy and one section per category; both can be changed in Review and are checked against the shop before a draft is created. This replaces the bracelet reference import described in the historical notes below, and needs the updated backend.
 
 **Categories and variations:** Bangles and Chains are supported, and Etsy attributes are matched for every jewellery category. **Preview Etsy attributes** and the wider matching need the updated backend.
