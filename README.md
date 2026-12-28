@@ -2,6 +2,8 @@
 
 **Templates:** save any product or New listing form as a template, or use Duplicate. SKU, photos, video, photo classification and confirmations are never copied. Cloud backup of templates needs the updated backend.
 
+**Names and deletion:** once Etsy is connected, category and profile fields show names instead of IDs. **Delete** removes only the local product; Etsy drafts, backend history and cloud backups stay, and a backed-up SKU cannot be backed up again under a new record.
+
 See CLOUD_SETUP.md for Railway deployment and safe data migration. Local mode remains supported. The following historical notes describe earlier versions.
 
 # ERA Listing Studio 0.7.1 — actual Etsy drafts

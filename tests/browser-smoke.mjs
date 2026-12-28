@@ -26,6 +26,9 @@ try{
    window.fetch=async(url,init)=>{
      const path=new URL(url).pathname;
      if(path==="/status")return Response.json({connected:true,shop:{shop_id:"1"}});
+     if(path==="/shipping")return Response.json({results:[{shipping_profile_id:2,title:"Ship A"}]});
+     if(path==="/processing")return Response.json({results:[{readiness_state_id:3,readiness_state:"made_to_order"}]});
+     if(path==="/taxonomy")return Response.json({results:[{id:9,name:"Jewelry",children:[{id:1,name:"Rings"}]}]});
      if(path==="/drafts"&&init.method==="POST")draftPosts.push(JSON.parse(init.body));
      return Response.json({id:"mock",status:"created",listing_id:"123"});
    };
@@ -76,6 +79,12 @@ try{
    row(1).querySelector('[title="Make primary photo"]').click();row(0).querySelector(".genuine").click();
    return row(0).textContent.includes("Primary · b.png")&&row(0).querySelector("select").value==="original"&&!document.getElementById("autoMediaOrder").checked})()`))throw Error("Photo drop, primary and genuine controls failed");
  if(!await evaljs(`(async()=>{let {resizePhoto}=await import('./photos.mjs');const canvas=new OffscreenCanvas(4000,2000);canvas.getContext("2d").fillRect(0,0,10,10);const out=await resizePhoto(new File([await canvas.convertToBlob()],"big.png",{type:"image/png"}),8*1024*1024),bm=await createImageBitmap(out);return out.name==="big.jpg"&&out.type==="image/jpeg"&&bm.width===3000&&bm.height===1500})()`))throw Error("Photo resize failed");
+ if(!await evaljs(`(()=>{const s=document.getElementById("liveShippingName"),t=document.getElementById("newTaxonomyName");return s&&!s.hidden&&document.getElementById("liveShipping").hidden&&[...s.options].some(o=>o.text==="Ship A")&&t.selectedOptions[0].text==="Jewelry / Rings"&&document.getElementById("newTaxonomy").value==="1"})()`))throw Error("Etsy names were not shown");
+ await evaljs(`(()=>{window.confirm=()=>true;document.querySelector('nav [data-page="home"]').click()})()`);
+ await sleep(400);
+ await evaljs(`[...document.querySelectorAll("#jobs button")].find(b=>b.textContent==="Delete").click()`);
+ await sleep(500);
+ if(!await evaljs(`(async()=>{let {list}=await import('./store.mjs');return (await list()).length===0&&!document.querySelector("#jobs .job")})()`))throw Error("Delete failed");
  console.log("Browser smoke passed");
 }finally{socket?.close();proc.kill();await sleep(300);/* isolated temporary browser profile intentionally not recursively deleted */}
 
