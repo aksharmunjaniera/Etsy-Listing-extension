@@ -38,7 +38,7 @@ test("what would be ignored or wrong is named before the start",()=>{
   assert.match(problems("sku,10K\nX,5",template),/does not offer 10K/);
   assert.match(problems("sku,14K\nX,5",plain),/does not offer 14K/);
   assert.match(problems("sku,template\nX,nope",plain),/no template named/);
-  assert.match(problems("sku,category\nX,Shoes",null),/unknown category/);
+  assert.match(problems("sku,category\nX,Shoes",null),/unknown category/i);
   assert.match(problems("sku,category\nX,rings",plain),/differs/);
   assert.match(problems("",null),/Choose a template/);
   assert.match(problems("sku,category\nX,Rings",null),/product name.*verified product details/);

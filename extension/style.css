@@ -43,3 +43,5 @@ hr{border:0;border-top:1px solid var(--border);margin:14px 0}
 #groups .check{margin:0}
 #groups .field-error{margin:4px 0 0}
 #queueBox{background:#fff}
+#detailsPreview{margin-top:10px}
+#detailsPicture{display:block;max-width:100%;max-height:320px;margin:0 auto 6px;border:1px solid var(--border);border-radius:8px}
