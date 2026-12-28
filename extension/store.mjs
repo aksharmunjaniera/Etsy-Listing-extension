@@ -31,7 +31,7 @@ export async function summaries(){
   const db=await connect();
   return new Promise((resolve,reject)=>{
     const tx=db.transaction("jobs","readonly"),request=tx.objectStore("jobs").openCursor(),rows=[];
-    request.onsuccess=()=>{const c=request.result;if(!c)return;const j=c.value;rows.push({id:j.id,sku:j.product.sku,name:j.product.name,status:j.status,updated:j.updated,error:j.error,photoCount:j.product.images.length});c.continue()};
+    request.onsuccess=()=>{const c=request.result;if(!c)return;const j=c.value;rows.push({id:j.id,sku:j.product.sku,name:j.product.name,status:j.status,updated:j.updated,error:j.error,photoCount:j.product.images.length,etsyJob:j.etsyJob&&{id:j.etsyJob.id,status:j.etsyJob.status}});c.continue()};
     tx.oncomplete=()=>resolve(rows.sort((a,b)=>b.updated-a.updated));tx.onerror=()=>reject(tx.error)
   })
 }

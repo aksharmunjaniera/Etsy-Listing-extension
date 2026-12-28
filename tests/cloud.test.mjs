@@ -14,3 +14,13 @@ test("backend requests never follow redirects",async()=>{
  await assert.rejects(localApi("test-only","//evil.com"));
  }finally{globalThis.fetch=old}
 });
+test("backend reads are repeated once, writes never",async()=>{
+ const real=globalThis.fetch;let calls=0;const answers=list=>{calls=0;globalThis.fetch=async()=>{const x=list[calls++];if(x instanceof Error)throw x;return new Response(x[1],{status:x[0]})}},wait=async()=>{};
+ try{
+  answers([new TypeError("Failed to fetch"),[200,"{\"a\":1}"]]);assert.deepEqual(await localApi("k","/status",undefined,undefined,wait),{a:1});assert.equal(calls,2);
+  answers([[503,"down"],[200,"[]"]]);assert.deepEqual(await localApi("k","/drafts",undefined,undefined,wait),[]);
+  answers([new TypeError("Failed to fetch")]);await assert.rejects(localApi("k","/drafts",{},undefined,wait),/cannot be reached/);assert.equal(calls,1);
+  answers([[409,"{\"error\":\"SKU used\"}"]]);await assert.rejects(localApi("k","/drafts",{},undefined,wait),e=>e.status===409&&e.message==="SKU used");
+  answers([Object.assign(Error("x"),{name:"TimeoutError"})]);await assert.rejects(localApi("k","/status",undefined,undefined,wait),/did not answer within 90/);assert.equal(calls,1);
+ }finally{globalThis.fetch=real}
+});

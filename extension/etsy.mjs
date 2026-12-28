@@ -21,10 +21,23 @@ export function backendUrl(input){
   if(url.origin!=="http://127.0.0.1:8765"&&!(url.protocol==="https:"&&!url.port&&/^[a-z0-9-]+\.up\.railway\.app$/.test(url.hostname)))throw Error("Use the Railway HTTPS domain or local 127.0.0.1:8765.");
   return url.origin
 }
-export async function localApi(key,path,body,origin="http://127.0.0.1:8765"){
+// Uploads and backups carry photos and may take minutes. Only reads are repeated: a repeated write could act twice.
+export async function localApi(key,path,body,origin="http://127.0.0.1:8765",wait=ms=>new Promise(r=>setTimeout(r,ms))){
   if(!/^\/[a-z0-9/-]+$/i.test(path)||path.startsWith("//"))throw Error("Invalid backend route");
-  const resp=await fetch(backendUrl(origin)+path,{redirect:"error",cache:"no-store",method:body===undefined?"GET":"POST",headers:{"X-Studio-Key":key,"Content-Type":"application/json"},...(body===undefined?{}:{body:JSON.stringify(body)})});
-  let result;try{result=await resp.json()}catch{throw Error("Backend not ready (HTTP "+resp.status+"). Check Railway deployment and retry connection, not draft creation.")};if(!resp.ok)throw Error(result.error||"Backend request failed");return result
+  const read=body===undefined,seconds=/^\/(drafts(\/\w+\/retry)?|backups(\/.*)?)$/.test(path)?300:90;
+  for(let attempt=0;;attempt++){
+    const again=read&&attempt<1;let resp;
+    try{resp=await fetch(backendUrl(origin)+path,{redirect:"error",cache:"no-store",signal:AbortSignal.timeout(seconds*1000),method:read?"GET":"POST",headers:{"X-Studio-Key":key,"Content-Type":"application/json"},...(read?{}:{body:JSON.stringify(body)})})}
+    catch(e){
+      if(e.name==="TimeoutError")throw Error("The backend did not answer within "+seconds+" seconds.");
+      if(again){await wait(1500);continue}
+      throw Error("The backend cannot be reached. Check the connection and that the backend is running.");
+    }
+    if(again&&[502,503,504].includes(resp.status)){await wait(1500);continue}
+    let result;try{result=await resp.json()}catch{throw Error("Backend not ready (HTTP "+resp.status+"). Check Railway deployment and retry connection, not draft creation.")}
+    if(!resp.ok)throw Object.assign(Error(result.error||"Backend request failed"),{status:resp.status});
+    return result;
+  }
 }
 export function livePayload(job,live){
   const d=job.details||{},p=job.product,r=job.result;
