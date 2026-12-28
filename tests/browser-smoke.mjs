@@ -26,6 +26,9 @@ try{
    window.fetch=async(url,init)=>{
      const path=new URL(url).pathname;
      if(path==="/status")return Response.json({connected:true,shop:{shop_id:"1"}});
+     if(path==="/shipping")return Response.json({results:[{shipping_profile_id:2,title:"Ship A"}]});
+     if(path==="/processing")return Response.json({results:[{readiness_state_id:3,readiness_state:"made_to_order"}]});
+     if(path==="/taxonomy")return Response.json({results:[{id:9,name:"Jewelry",children:[{id:1,name:"Rings"}]}]});
      if(path==="/drafts"&&init.method==="POST")draftPosts.push(JSON.parse(init.body));
      return Response.json({id:"mock",status:"created",listing_id:"123"});
    };
@@ -56,6 +59,40 @@ try{
  })()`);
  await sleep(800);
  if(!await evaljs("draftPosts.length===1 && draftPosts[0].title==='Reviewed gold ring' && document.getElementById('createEtsy').disabled"))throw Error("Expected one reviewed draft: "+await evaljs("document.getElementById('notice').textContent"));
+ await evaljs(`(()=>{
+   const el=id=>document.getElementById(id);
+   el("reviewTemplateName").value="Ring base";el("saveReviewTemplate").click();
+   el("duplicateProduct").click();
+ })()`);
+ await sleep(500);
+ if(!await evaljs(`(()=>{const f=document.getElementById("create");return !document.getElementById("new").hidden&&f.elements.sku.value===""&&f.elements.name.value==="Test ring"&&f.elements.category.value==="Rings"&&document.querySelectorAll("#photoList img").length===0})()`))throw Error("Duplicate must copy details without SKU or photos");
+ await evaljs(`(()=>{const el=id=>document.getElementById(id),f=el("create");el("clearPreset").click();f.elements.sku.value="AUTO-002";el("templateSelect").value="Ring base";el("templateSelect").dispatchEvent(new Event("change"))})()`);
+ if(!await evaljs(`(()=>{const f=document.getElementById("create");return f.elements.sku.value==="AUTO-002"&&f.elements.facts.value.startsWith("Verified test ring")&&f.elements.salePrice.value==="125.50"&&document.getElementById("newTaxonomy").value==="1"})()`))throw Error("Template must fill the form and keep the SKU");
+ await evaljs(`(async()=>{
+   const canvas=new OffscreenCanvas(40,40);canvas.getContext("2d").fillRect(0,0,40,40);const blob=await canvas.convertToBlob();
+   const data=new DataTransfer();for(const name of ["a.png","b.png"])data.items.add(new File([blob],name,{type:"image/png"}));
+   document.getElementById("photoDrop").dispatchEvent(new DragEvent("drop",{dataTransfer:data,bubbles:true,cancelable:true}));
+ })()`);
+ for(let i=0;i<20;i++){if(await evaljs("document.querySelectorAll('#photoList img').length")===2)break;await sleep(150)}
+ if(!await evaljs(`(()=>{const list=document.getElementById("photoList"),row=n=>list.children[n];
+   if(list.children.length!==2||list.querySelector('.genuine[aria-pressed="true"]'))return false;
+   row(1).querySelector('[title="Make primary photo"]').click();row(0).querySelector(".genuine").click();
+   return row(0).textContent.includes("Primary · b.png")&&row(0).querySelector("select").value==="original"&&!document.getElementById("autoMediaOrder").checked})()`))throw Error("Photo drop, primary and genuine controls failed");
+ if(!await evaljs(`(async()=>{let {resizePhoto}=await import('./photos.mjs');const canvas=new OffscreenCanvas(4000,2000);canvas.getContext("2d").fillRect(0,0,10,10);const out=await resizePhoto(new File([await canvas.convertToBlob()],"big.png",{type:"image/png"}),8*1024*1024),bm=await createImageBitmap(out);return out.name==="big.jpg"&&out.type==="image/jpeg"&&bm.width===3000&&bm.height===1500})()`))throw Error("Photo resize failed");
+ if(!await evaljs(`(()=>{const s=document.getElementById("liveShippingName"),t=document.getElementById("newTaxonomyName");return s&&!s.hidden&&document.getElementById("liveShipping").hidden&&[...s.options].some(o=>o.text==="Ship A")&&t.selectedOptions[0].text==="Jewelry / Rings"&&document.getElementById("newTaxonomy").value==="1"})()`))throw Error("Etsy names were not shown");
+ await evaljs(`(async()=>{let {list,put}=await import('./store.mjs');const j=(await list())[0];delete j.etsyJob;j.status="review";await put(j)})()`);
+ await evaljs(`document.querySelector('nav [data-page="home"]').click()`);await sleep(400);
+ await evaljs(`document.querySelector("#jobs button").click()`);await sleep(500);
+ if(!await evaljs(`(()=>{window.confirm=()=>true;const el=id=>document.getElementById(id),chip=(box,text)=>[...el(box).children].find(b=>b.textContent===text).click();
+   chip("metalChips","Sterling Silver");chip("sizeChips","US 6");chip("sizeChips","US 7");
+   const price=el("metalPrices").querySelector("input");price.value="80";price.dispatchEvent(new Event("input"));
+   el("builderQuantity").value="4";el("buildVariants").click();
+   return el("dimensions").value==="Material, Ring size"&&el("variants").value.split("\\n").length===2&&el("price").value==="80"&&!el("reviewMaterialTemplate").checked})()`))throw Error("Variation builder failed");
+ await evaljs(`(()=>{window.confirm=()=>true;document.querySelector('nav [data-page="home"]').click()})()`);
+ await sleep(400);
+ await evaljs(`[...document.querySelectorAll("#jobs button")].find(b=>b.textContent==="Delete").click()`);
+ await sleep(500);
+ if(!await evaljs(`(async()=>{let {list}=await import('./store.mjs');return (await list()).length===0&&!document.querySelector("#jobs .job")})()`))throw Error("Delete failed");
  console.log("Browser smoke passed");
 }finally{socket?.close();proc.kill();await sleep(300);/* isolated temporary browser profile intentionally not recursively deleted */}
 

@@ -4,10 +4,18 @@ import {parseVariants} from "./logic.mjs";
 import {localApi,backendUrl,livePayload,encodeImages,whenMadeOptions,sourceConflicts} from "./etsy.mjs";
 import * as db from "./store.mjs";
 import {generate} from "./ai.mjs";
+import {preparePhotos,moveItem} from "./photos.mjs";
+import {taxonomyLeaves,profileNames,choices} from "./etsynames.mjs";
+import {categoryNames,categoryInfo} from "./categories.mjs";
+import {buildVariants,METAL_CHOICES} from "./variants.mjs";
+import {buildPreset,applyVariantSku,mergeTemplates} from "./presets.mjs";
 import {recordError,loadErrors,clearErrorHistory} from "./errors.mjs";
 const $=id=>document.getElementById(id),el=(tag,text,cls)=>{let n=document.createElement(tag);if(text!==undefined&&text!==null)n.textContent=text;if(cls)n.className=cls;return n};
-let state={images:[],job:null,mode:"mock",model:"gemini-3.1-flash-lite",consent:false,key:"",busy:false,photosUrls:[],saleDefaults:{},backendKey:"",backendOrigin:"http://127.0.0.1:8765",etsyDefaults:{mapping:{}},etsyStatus:null};
+let state={images:[],job:null,mode:"mock",model:"gemini-3.1-flash-lite",consent:false,key:"",busy:false,photosUrls:[],saleDefaults:{},backendKey:"",backendOrigin:"http://127.0.0.1:8765",etsyDefaults:{mapping:{}},etsyStatus:null,templates:[],preset:null,names:{}};
 let recentErrors=[],jobErrors=[];
+for(const select of [$("create").elements.category,$("editProductCategory"),$("mappingCategory")])for(const name of categoryNames)select.append(new Option(name,name));
+function factsHint(){$("create").elements.facts.placeholder="Verified details: "+categoryInfo($("create").elements.category.value).facts+"."}
+$("create").elements.category.addEventListener("change",factsHint);$("create").addEventListener("reset",()=>setTimeout(factsHint));factsHint();
 for(const id of ["liveWhen","etsyDefaultWhen"])for(const [value,label] of whenMadeOptions)$(id).append(new Option(label,value));
 function currentPage(){return document.querySelector(".page:not([hidden])")?.id||"home"}
 function notice(text,err=false){
@@ -25,7 +33,7 @@ function fieldTarget(field,section){
   return section==="new"?($("create").elements.namedItem(field)||$(field)):field==="photos"?$("reviewPhotos"):$(field)||$("sourceFacts");
 }
 function updateErrorBar(expand=false){
-  const section=currentPage();syncReferenceControls();let issues=[];
+  syncNames();const section=currentPage();syncReferenceControls();let issues=[];
   document.querySelectorAll("[aria-invalid=true]").forEach(n=>n.removeAttribute("aria-invalid"));
   if(section==="new"){
     const f=Object.fromEntries(new FormData($("create")));issues=productIssues({...f,images:state.images});
@@ -69,35 +77,49 @@ async function refresh(){
     for(const j of rows.filter(j=>(j.name+" "+j.sku).toLowerCase().includes(q))){
       const row=el("div",null,"job"),left=el("div",null,"job-left"),b=el("button",j.status==="review"?"Review":"Open","secondary small");
       left.append(el("strong",j.name),el("small",j.sku+" · "+j.photoCount+" photos"),el("span",statusLabels[j.status]||j.status,"pill "+statusClass(j.status)));
-      b.onclick=()=>openJob(j.id);row.append(left,b);$("jobs").append(row)
+      b.onclick=()=>openJob(j.id);const copy=el("button","Duplicate","secondary small"),actions=el("div",null,"job-actions");copy.onclick=()=>duplicateJob(j.id);const del=el("button","Delete","secondary small");del.onclick=()=>deleteJob(j.id);actions.append(b,copy,del);row.append(left,actions);$("jobs").append(row)
     }
     if(!$("jobs").children.length)$("jobs").append(el("p","No matching products. Start by uploading a product.","empty"));
   }catch(e){notice(e.message,true)}
 }
 $("refresh").onclick=refresh;$("search").oninput=refresh;
+function photosChanged(images,target){
+  // A hand-made order or classification must not be undone, and a review must be confirmed again.
+  if(target.id==="photoList")$("autoMediaOrder").checked=false;else $("liveReviewConfirm").checked=false;
+  photoList(images,target,true);updateErrorBar();
+}
 function photoList(images,target,editable){
   for(const n of target.querySelectorAll("img"))URL.revokeObjectURL(n.src);target.replaceChildren();
   for(let i=0;i<images.length;i++){
     const im=images[i],row=el("div",null,"photo"),picture=el("img"),detail=el("div");
-    picture.src=URL.createObjectURL(im.blob);picture.alt=im.name;detail.append(el("span",im.name));
+    picture.src=URL.createObjectURL(im.blob);picture.alt=im.name;picture.draggable=false;detail.append(el("span",(i===0?"Primary · ":"")+im.name));
     if(editable){
-      const select=el("select");
+      const genuine=el("button",im.kind==="original"?"✓ Genuine photo":"Mark as genuine photo","secondary small genuine");
+      genuine.type="button";genuine.title="Only for a real, unedited photograph of this product";genuine.setAttribute("aria-pressed",String(im.kind==="original"));
+      genuine.onclick=()=>{im.kind=im.kind==="original"?"render":"original";photosChanged(images,target)};
+      const select=el("select");select.setAttribute("aria-label","Photo type");
       for(const [v,l] of kinds){let opt=el("option",l);opt.value=v;select.append(opt)}
-      select.value=im.kind;select.onchange=()=>{im.kind=select.value;updateErrorBar()};detail.append(select);
-      const actions=el("div",null,"photo-actions"),up=el("button","↑","secondary"),del=el("button","Remove","secondary");
-      up.type=del.type="button";up.disabled=i===0;up.title="Move image earlier";up.onclick=()=>{[images[i-1],images[i]]=[images[i],images[i-1]];photoList(images,target,true);updateErrorBar()};
-      del.onclick=()=>{images.splice(i,1);photoList(images,target,true);updateErrorBar()};actions.append(up,del);row.append(picture,detail,actions)
+      select.value=im.kind;select.onchange=()=>{im.kind=select.value;photosChanged(images,target)};detail.append(genuine,select);
+      const actions=el("div",null,"photo-actions"),first=el("button","★","secondary"),up=el("button","↑","secondary"),del=el("button","Remove","secondary");
+      first.type=up.type=del.type="button";first.disabled=up.disabled=i===0;first.title="Make primary photo";first.setAttribute("aria-label","Make primary photo");up.title="Move image earlier";
+      first.onclick=()=>{moveItem(images,i,0);photosChanged(images,target)};
+      up.onclick=()=>{moveItem(images,i,i-1);photosChanged(images,target)};
+      del.onclick=()=>{images.splice(i,1);photoList(images,target,true);updateErrorBar()};actions.append(first,up,del);row.append(picture,detail,actions);
+      row.draggable=true;
+      row.ondragstart=e=>{e.dataTransfer.setData("text/era-photo",target.id+":"+i);e.dataTransfer.effectAllowed="move"};
+      row.ondragover=e=>{if(e.dataTransfer.types.includes("text/era-photo"))e.preventDefault()};
+      row.ondrop=e=>{const [from,index]=e.dataTransfer.getData("text/era-photo").split(":");if(from!==target.id)return;e.preventDefault();moveItem(images,Number(index),i);photosChanged(images,target)};
     }else{detail.append(el("small",kinds.find(x=>x[0]===im.kind)?.[1]||im.kind));row.append(picture,detail)}
     target.append(row)
   }
 }
+const resizedNote=n=>n?n+" large photo(s) resized. ":"";
 async function addFiles(files,replace=false){
   const selected=[...files].filter(f=>accepted.has(f.type));
   if(!selected.length)throw Error("Choose supported image files.");
-  const merged=replace?[]:[...state.images];
-  if(merged.length+selected.length>20||merged.reduce((a,b)=>a+b.blob.size,0)+selected.reduce((a,b)=>a+b.size,0)>30*1024*1024)throw Error("20 photos and 30 MB maximum per product.");
-  for(const f of selected){if(f.size>8*1024*1024||!f.size)throw Error(f.name+" is too large or empty.");let bm=await createImageBitmap(f);bm.close();merged.push({name:f.name,mime:f.type,blob:f,kind:"render"})}
-  state.images=merged;photoList(state.images,$("photoList"),true);updateErrorBar()
+  const {images,resized}=await preparePhotos(selected,replace?[]:state.images);
+  state.images=images;photoList(state.images,$("photoList"),true);updateErrorBar();
+  if(resized)notice(resizedNote(resized));
 }
 $("photos").onchange=async()=>{try{await addFiles($("photos").files)}catch(e){notice(e.message,true)}finally{$("photos").value=""}};
 $("folder").onchange=()=>{
@@ -139,7 +161,12 @@ $("create").onsubmit=async e=>{
     }
     validateProduct(product);
     if(state.mode==="gemini"&&(!state.key||!state.consent))throw Error("Set your Gemini API key and consent in Settings.");
-    const defaults=defaultsFor(product.category);
+    const preset=state.preset;
+    if(!materialTemplate&&preset?.variants){
+      Object.assign(details,{dimensions:preset.dimensions,variants:applyVariantSku(preset.variants,product.sku),sharedQuantity:preset.sharedQuantity});
+      parseVariants(details.variants,details.dimensions);
+    }
+    const defaults={...defaultsFor(product.category),...preset?.etsy};
     const etsyDetails={...defaults,taxonomy_id:$("newTaxonomy").value||defaults.taxonomy_id,confirm:false};
     let job={id:crypto.randomUUID(),product,status:"queued",result:null,details,etsyDetails,created:Date.now()};
     await db.add(job);job.skuNorm=product.sku.toLowerCase();$("start").disabled=true;state.images=[];state.video=null;$("newVideoName").textContent="";photoList([],$("photoList"),true);e.target.reset();await run(job);
@@ -163,7 +190,7 @@ async function openJob(id){
   $("sharedQuantity").checked=!!job.details?.sharedQuantity;$("reviewMaterialTemplate").checked=!!job.details?.materialTemplate;$("reviewLengths").value=job.details?.lengthOptions||"";$("referenceAttributes").checked=!!job.details?.referenceAttributes;
   $("reviewPrice14").value="";$("reviewPrice18").value="";
   try{let rows=parseVariants(job.details?.variants,job.details?.dimensions).rows;$("reviewPrice14").value=rows.find(r=>r.values[0]==="14K Yellow Gold")?.price||"";$("reviewPrice18").value=rows.find(r=>r.values[0]==="18K Yellow Gold")?.price||""}catch{}$("confirm").checked=!!job.details?.confirm;
-  photoList(job.product.images,$("reviewPhotos"),true);$("reviewVideoName").textContent=job.product.video?.name||"No video";$("reviewVideo").disabled=$("removeVideo").disabled=!!job.etsyJob&&!retryEligible(job.etsyJob);counts();fillEtsyReview(job);updateErrorBar(true);
+  photoList(job.product.images,$("reviewPhotos"),true);$("reviewVideoName").textContent=job.product.video?.name||"No video";$("reviewVideo").disabled=$("removeVideo").disabled=!!job.etsyJob&&!retryEligible(job.etsyJob);counts();fillEtsyReview(job);updateErrorBar(true);resetBuilder(job);
   const ready=!!job.result&&!["generating","queued"].includes(job.status);
   for(let f of ["save","simulate","copyAll","export"])$(f).disabled=!ready;
   $("retry").disabled=state.busy||job.status==="generating"&&Date.now()-job.updated<120000;
@@ -206,40 +233,198 @@ window.addEventListener("focus",()=>{if(!$("home").hidden)refresh();else if(stat
 
 
 
+// Templates and duplication share one preset shape; see presets.mjs.
+function renderTemplates(selected=""){
+  const select=$("templateSelect");select.replaceChildren(new Option(state.templates.length?"Choose a template":"No templates saved yet",""));
+  for(const t of state.templates)select.append(new Option(t.name,t.name));
+  select.value=selected;$("deleteTemplate").disabled=!select.value;
+}
+function fillCreate(preset,source){
+  const form=$("create"),sku=form.elements.sku.value;form.reset();
+  const values={sku,name:preset.name,category:preset.category,facts:preset.facts,materials:preset.materials,salePrice:preset.price,saleQuantity:preset.quantity,saleProduction:preset.production,saleShipping:preset.shipping,price14:preset.price14,price18:preset.price18,lengthOptions:preset.lengthOptions};
+  for(const [name,value] of Object.entries(values))form.elements[name].value=value||"";
+  form.elements.materialTemplate.checked=!!preset.materialTemplate;$("newTaxonomy").value=preset.etsy?.taxonomy_id||"";
+  factsHint();state.preset=structuredClone(preset);
+  const rows=preset.variants?preset.variants.split("\n").length:0;
+  $("presetNote").textContent="Filled from "+source+"."+(rows?" Includes "+rows+" variants, renamed to the new SKU.":"")+" Enter the SKU, add this product's photos and check every detail, weight and price.";
+  $("presetBox").hidden=false;updateErrorBar();
+}
+async function deleteJob(id){
+  try{
+    const job=await db.get(id);if(!job)throw Error("Product not found.");
+    if(job.status==="generating"&&Date.now()-job.updated<120000||["queued","writing"].includes(job.etsyJob?.status))throw Error("Wait until the current operation on this product finishes.");
+    if(!confirm("Delete "+job.product.sku+" from this browser, including its photos? This cannot be undone. Etsy drafts, backend draft history and cloud backups are not removed."))return;
+    await db.remove(id);if(state.job?.id===id)state.job=null;
+    page("home");notice(job.product.sku+" deleted from this browser.");
+  }catch(e){notice(e.message,true)}
+}
+$("deleteProduct").onclick=()=>{if(state.job)deleteJob(state.job.id)};
+async function duplicateJob(id){
+  try{
+    const job=await db.get(id);if(!job)throw Error("Product not found.");
+    startDuplicate(job.product,job.details,job.etsyDetails);
+  }catch(e){notice(e.message,true)}
+}
+function startDuplicate(product,details,etsyDetails){
+  page("new");$("create").reset();$("create").elements.sku.value="";state.images=[];state.video=null;$("newVideoName").textContent="";photoList([],$("photoList"),true);
+  fillCreate(buildPreset({product,details,etsyDetails}),product.sku);$("create").elements.sku.focus();
+}
+function reviewSource(){
+  if(!state.job)throw Error("Open a product first.");
+  const details=reviewValues().details;
+  if(details.materialTemplate){details.price14=$("reviewPrice14").value;details.price18=$("reviewPrice18").value}
+  return {product:state.job.product,details,etsyDetails:readEtsyReview()};
+}
+async function storeTemplate(name,preset){
+  name=name.trim();if(!name)throw Error("Enter a template name.");
+  const n=state.templates.findIndex(t=>t.name.toLowerCase()===name.toLowerCase());
+  if(n>=0&&!confirm("Replace the template \""+state.templates[n].name+"\"?"))return;
+  if(n<0&&state.templates.length>=50)throw Error("Delete a template first. Maximum 50.");
+  const next=[...state.templates];next.splice(n<0?next.length:n,n<0?0:1,{name,preset});
+  await chrome.storage.local.set({productTemplates:next});state.templates=next;renderTemplates(name);notice("Template saved.");
+}
+$("templateSelect").onchange=()=>{const t=state.templates.find(t=>t.name===$("templateSelect").value);if(t){fillCreate(t.preset,"template \""+t.name+"\"");$("templateSelect").value=t.name;$("templateName").value=t.name}$("deleteTemplate").disabled=!t};
+$("deleteTemplate").onclick=async()=>{try{const name=$("templateSelect").value;if(!name||!confirm("Delete the template \""+name+"\"?"))return;const next=state.templates.filter(t=>t.name!==name);await chrome.storage.local.set({productTemplates:next});state.templates=next;renderTemplates();notice("Template deleted.")}catch(e){notice(e.message,true)}};
+$("saveTemplate").onclick=async()=>{try{
+  const f=Object.fromEntries(new FormData($("create"))),kept=state.preset||{};
+  const details={price:f.salePrice,quantity:f.saleQuantity,production:f.saleProduction,shipping:f.saleShipping,materialTemplate:!!f.materialTemplate,price14:f.price14,price18:f.price18,lengthOptions:f.lengthOptions};
+  const preset=buildPreset({product:f,details,etsyDetails:{...kept.etsy,taxonomy_id:$("newTaxonomy").value}});
+  if(!preset.materialTemplate&&kept.variants)Object.assign(preset,{dimensions:kept.dimensions,variants:kept.variants,sharedQuantity:kept.sharedQuantity});
+  await storeTemplate($("templateName").value,preset);
+}catch(e){notice(e.message,true)}};
+$("saveReviewTemplate").onclick=async()=>{try{await storeTemplate($("reviewTemplateName").value,buildPreset(reviewSource()))}catch(e){notice(e.message,true)}};
+$("duplicateProduct").onclick=()=>{try{const s=reviewSource();startDuplicate(s.product,s.details,s.etsyDetails)}catch(e){notice(e.message,true)}};
+for(const id of ["templateName","reviewTemplateName"])$(id).onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();$(id==="templateName"?"saveTemplate":"saveReviewTemplate").click()}};
+$("clearPreset").onclick=()=>{$("create").reset();updateErrorBar()};
+$("create").addEventListener("reset",()=>{state.preset=null;$("presetBox").hidden=true;$("templateSelect").value="";$("deleteTemplate").disabled=true;$("templateName").value=""});
+// Category-bound settings must not follow a product into another category.
+$("create").elements.category.addEventListener("change",()=>{const kept=state.preset;if(!kept||kept.category===$("create").elements.category.value)return;kept.etsy={};kept.dimensions=kept.variants="";$("newTaxonomy").value="";$("presetNote").textContent="Category changed: copied Etsy settings and variants were removed. Check every detail.";updateErrorBar()});
+chrome.storage.local.get("productTemplates").then(s=>{state.templates=s.productTemplates||[];renderTemplates()});
+
+// Variation builder. Nothing is ticked until the seller ticks it.
+let builder={metals:new Set(),sizes:new Set(),metalList:[],sizeList:[],values:{}};
+function resetBuilder(job){
+  const info=categoryInfo(job.product.category);
+  builder={metals:new Set(),sizes:new Set(),metalList:[...METAL_CHOICES],sizeList:[...info.sizes],sizeName:info.sizeName,values:{}};
+  $("sizeTitle").textContent=info.sizeName;$("builder").open=false;$("builderQuantity").value=job.details?.quantity||"";$("attributePreview").hidden=true;renderBuilder();
+}
+function renderBuilder(){
+  for(const [kind,list,chosen] of [["metal",builder.metalList,builder.metals],["size",builder.sizeList,builder.sizes]]){
+    $(kind+"Chips").replaceChildren(...list.map(name=>{const b=el("button",name,"secondary small");b.type="button";b.setAttribute("aria-pressed",String(chosen.has(name)));b.onclick=()=>{chosen.has(name)?chosen.delete(name):chosen.add(name);renderBuilder()};return b}));
+    $(kind==="metal"?"metalPrices":"sizeExtras").replaceChildren(...list.filter(x=>chosen.has(x)).map(name=>{
+      const key=kind+":"+name,label=el("label",kind==="metal"?"Price for "+name:"Extra charge for "+name+" (optional)"),input=el("input");
+      input.type="number";input.min="0";input.step="0.01";input.value=builder.values[key]||"";input.oninput=()=>{builder.values[key]=input.value};label.append(input);return label;
+    }));
+  }
+}
+for(const [kind,button,field] of [["metal","addMetal","customMetal"],["size","addSize","customSize"]]){
+  $(button).onclick=()=>{const name=$(field).value.trim();if(!name)return;const list=builder[kind+"List"];if(!list.includes(name))list.push(name);builder[kind+"s"].add(name);$(field).value="";renderBuilder()};
+  $(field).onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();$(button).click()}};
+}
+$("buildVariants").onclick=()=>{try{
+  if(!state.job||state.job.etsyJob&&!retryEligible(state.job.etsyJob))throw Error("Existing Etsy job cannot be changed.");
+  const metals=builder.metalList.filter(x=>builder.metals.has(x)),sizes=builder.sizeList.filter(x=>builder.sizes.has(x));
+  if($("variants").value.trim()&&!confirm("Replace the current variation rows?"))return;
+  const pick=(kind,list)=>Object.fromEntries(list.map(x=>[x,builder.values[kind+":"+x]]));
+  const built=buildVariants({sku:state.job.product.sku,metals,sizes,prices:pick("metal",metals),extras:pick("size",sizes),basePrice:$("price").value,quantity:$("builderQuantity").value,sizeName:builder.sizeName});
+  $("dimensions").value=built.dimensions;$("variants").value=built.variants;$("price").value=built.price;$("quantity").value=$("builderQuantity").value;
+  $("reviewMaterialTemplate").checked=false;$("reviewPrice14").value=$("reviewPrice18").value="";$("sharedQuantity").checked=false;
+  if(sizes.length)$("reviewLengths").value="";
+  $("liveReviewConfirm").checked=false;updateErrorBar();notice(built.count+" variations built. Check the rows, then save.");
+}catch(e){notice(e.message,true)}};
+$("previewAttributes").onclick=async()=>{try{
+  if(!state.job)return;await actualStatus();
+  const {details}=reviewValues(),taxonomy_id=$("liveTaxonomy").value;if(!taxonomy_id)throw Error("Choose the Etsy category first.");
+  let plan={dimensions:[],rows:[]};try{plan=parseVariants(details.variants,details.dimensions)}catch{}
+  const p=state.job.product,x=await api("/attributes/preview",{taxonomy_id,category:p.category,materials:p.materials||"",source_facts:p.facts,dimensions:plan.dimensions,variants:plan.rows,length_options:p.category==="Bracelets"?parseLengths(details.lengthOptions):[]});
+  const lines=[...x.matched.map(a=>"Will set "+a.name+": "+a.values.join(", ")),...x.gaps.map(g=>"Add in Etsy: "+g),"Etsy size and variation properties here: "+(x.variation_properties.map(v=>v.name+(v.scales.length?" ("+v.scales.join(", ")+")":"")).join("; ")||"none")];
+  $("attributePreview").hidden=false;$("attributePreview").replaceChildren(...lines.map(line=>el("p",line)));
+}catch(e){notice(e.message,true)}};
+
+// ID fields show names once they are known; without names the ID box stays usable.
+const nameFields=[["newTaxonomy","taxonomy",()=>$("create").elements.category.value],["liveTaxonomy","taxonomy",()=>state.job?.product?.category],["mappingTaxonomy","taxonomy",()=>$("mappingCategory").value],["liveShipping","shipping"],["etsyDefaultShipping","shipping"],["liveProcessing","processing"],["etsyDefaultProcessing","processing"]];
+function syncNames(){
+  for(const [id,kind,category] of nameFields){
+    const input=$(id),list=state.names[kind]||[];let select=$(id+"Name");
+    if(!select){
+      if(!list.length)continue;
+      select=el("select");select.id=id+"Name";select.setAttribute("aria-label",input.parentElement.textContent.trim()||kind);
+      select.onchange=()=>{input.value=select.value;input.dispatchEvent(new Event("input",{bubbles:true}));syncNames()};input.after(select);
+    }
+    const group=category?.()||"",mapped=id==="newTaxonomy"?list.find(x=>x[0]===defaultsFor(group).taxonomy_id)?.[1]:"";
+    const blank=id==="newTaxonomy"?"Saved category mapping"+(mapped?": "+mapped:" (none yet)"):"Select";
+    const signature=[input.value,group,blank,list.length,state.names.version].join("|");
+    if(select.dataset.signature!==signature){
+      select.dataset.signature=signature;select.replaceChildren(new Option(blank,""),...choices(list,input.value,group,kind).map(([value,label])=>new Option(label,value)));
+      select.value=input.value;
+    }
+    input.hidden=!!list.length;select.hidden=!list.length;
+  }
+}
+async function loadNames(kinds){
+  const routes={shipping:"/shipping",processing:"/processing",taxonomy:"/taxonomy"},next={...state.names};
+  for(const kind of kinds){const rows=(await api(routes[kind])).results||[];next[kind]=kind==="taxonomy"?taxonomyLeaves(rows):profileNames(rows,kind)}
+  next.shop=state.etsyStatus?.shop?.shop_id||"";next.version=Date.now();state.names=next;
+  await chrome.storage.local.set({etsyNames:next});syncNames();
+}
+// Cached names belong to one shop.
+async function loadMissingNames(status){
+  const shop=String(status.shop?.shop_id||"");
+  if(String(state.names.shop||"")!==shop)state.names={};
+  const missing=["shipping","processing","taxonomy"].filter(k=>!state.names[k]?.length);
+  if(missing.length)await loadNames(missing);
+}
+const namesReady=chrome.storage.local.get("etsyNames").then(s=>{state.names=s.etsyNames||{};syncNames()});
+
 // Official Etsy connection; app credentials never enter the extension.
 const api=(path,body)=>localApi(state.backendKey,path,body,state.backendOrigin);
 function defaultsFor(category){const d=state.etsyDefaults;return {taxonomy_id:d.mapping?.[category]||"",shipping_profile_id:d.shipping_profile_id||"",readiness_state_id:d.readiness_state_id||"",who_made:d.who_made||"",when_made:d.when_made||"",confirm:false}}
 function readEtsyReview(){return {taxonomy_id:$("liveTaxonomy").value,shipping_profile_id:$("liveShipping").value,readiness_state_id:$("liveProcessing").value,who_made:$("liveWho").value,when_made:$("liveWhen").value.trim(),confirm:$("liveReviewConfirm").checked}}
 function retryEligible(job){return !!job&&!job.listing_id&&(job.status==="blocked"||(job.status==="uncertain"&&job.progress==="Failed at: Creating Etsy draft"&&job.error?.includes("Etsy HTTP 400")))}
 function updateRetryButton(j){$("copyDiagnostics").hidden=!j.etsyJob;$("retryActual").hidden=!retryEligible(j.etsyJob);$("retryActual").disabled=!retryEligible(j.etsyJob)}
-$("reviewAddPhotos").onchange=async()=>{try{let j=state.job;if(!j||j.etsyJob&&!retryEligible(j.etsyJob))throw Error("Cannot change photos for completed or uncertain partial Etsy jobs.");let files=[...$("reviewAddPhotos").files].filter(f=>accepted.has(f.type));if(!files.length)throw Error("Choose supported photos.");let merged=[...j.product.images];if(merged.length+files.length>20||merged.reduce((n,i)=>n+i.blob.size,0)+files.reduce((n,f)=>n+f.size,0)>30*1024*1024)throw Error("Maximum 20 photos / 30 MB.");for(const f of files){if(!f.size||f.size>8*1024*1024)throw Error("Invalid image size.");let bm=await createImageBitmap(f);bm.close();merged.push({name:f.name,mime:f.type,blob:f,kind:"render"})}j.product.images=merged;photoList(merged,$("reviewPhotos"),true);$("liveReviewConfirm").checked=false;updateErrorBar(true);notice("Photos added. Classify each accurately and regenerate source.")}catch(e){notice(e.message,true)}finally{$("reviewAddPhotos").value=""}};
+async function addReviewPhotos(chosen){
+  const j=state.job;if(!j||j.etsyJob&&!retryEligible(j.etsyJob))throw Error("Cannot change photos for completed or uncertain partial Etsy jobs.");
+  const files=[...chosen].filter(f=>accepted.has(f.type));if(!files.length)throw Error("Choose supported photos.");
+  const {images,resized}=await preparePhotos(files,j.product.images);
+  j.product.images=images;photoList(images,$("reviewPhotos"),true);$("liveReviewConfirm").checked=false;updateErrorBar(true);
+  notice(resizedNote(resized)+"Photos added. Classify each accurately and regenerate source.");
+}
+$("reviewAddPhotos").onchange=async()=>{try{await addReviewPhotos($("reviewAddPhotos").files)}catch(e){notice(e.message,true)}finally{$("reviewAddPhotos").value=""}};
+// Files dropped outside a photo area must not replace the panel with the image.
+for(const type of ["dragover","drop"])window.addEventListener(type,e=>{if(e.dataTransfer?.types.includes("Files"))e.preventDefault()});
+for(const [id,add] of [["photoDrop",addFiles],["reviewDrop",addReviewPhotos]]){
+  const zone=$(id);
+  zone.ondragover=e=>{if(!e.dataTransfer.types.includes("Files"))return;e.preventDefault();zone.classList.add("dragging")};
+  zone.ondragleave=e=>{if(!zone.contains(e.relatedTarget))zone.classList.remove("dragging")};
+  zone.ondrop=async e=>{zone.classList.remove("dragging");if(!e.dataTransfer.files.length)return;e.preventDefault();try{await add(e.dataTransfer.files)}catch(err){notice(err.message,true)}};
+}
 $("correctSource").onclick=async()=>{try{if(state.busy)return;let j=state.job;if(!j||j.etsyJob&&!retryEligible(j.etsyJob))throw Error("Cannot correct this externally written listing.");j.product={...j.product,name:$("editProductName").value.trim(),category:$("editProductCategory").value,facts:$("editProductFacts").value.trim(),materials:$("editProductMaterials").value.trim()};validateProduct(j.product);j.etsyDetails={...defaultsFor(j.product.category),confirm:false};j.details=reviewValues().details;j.details.confirm=false;await db.put(j);await run(j,false)}catch(e){notice(e.message,true)}};
 $("copyDiagnostics").onclick=async()=>{try{if(!state.job?.etsyJob)throw Error("No Etsy job recorded.");let info=await api("/drafts/"+state.job.etsyJob.id+"/diagnostics");await navigator.clipboard.writeText(JSON.stringify(info,null,2));notice("Copied read-only Etsy request diagnostics. No API keys included.")}catch(e){notice(e.message,true)}};
 function fillEtsyReview(j){let d=j.etsyDetails||defaultsFor(j.product.category);for(const [key,id] of Object.entries({taxonomy_id:"liveTaxonomy",shipping_profile_id:"liveShipping",readiness_state_id:"liveProcessing",who_made:"liveWho",when_made:"liveWhen"}))$(id).value=d[key]||"";$("liveReviewConfirm").checked=!!d.confirm;$("createEtsy").disabled=!j.result||!!j.etsyJob;updateRetryButton(j);$("etsyProgress").hidden=!j.etsyJob;if(j.etsyJob)renderJob(j.etsyJob,$("etsyProgress"));if(j.etsyJob&&state.backendKey)refreshActual(j).catch(e=>notice(e.message,true))}
-function renderJob(job,target){target.hidden=false;target.replaceChildren(el("p",job.status+" - "+(job.progress||"")));if(job.error)target.append(el("p",job.error,"error"));if(/^\d+$/.test(String(job.listing_id))){let a=el("a","Open Etsy listing "+job.listing_id);a.href="https://www.etsy.com/your/shops/me/listing-editor/edit/"+job.listing_id;a.target="_blank";a.rel="noopener noreferrer";target.append(a)}}
-async function actualStatus(){if(!state.backendKey)throw Error("Connect backend in Settings.");let s=await api("/status");state.etsyStatus=s;$("etsyConnection").textContent=s.connected?"Etsy connected: "+JSON.stringify(s.shop):s.configured?"Backend connected. Authorize Etsy shop.":"Backend connected. Configure app credentials first.";if(!s.connected)throw Error("Authorize your Etsy shop in Settings.");return s}
+function renderJob(job,target){target.hidden=false;target.replaceChildren(el("p",job.status+" - "+(job.progress||"")));if(job.error)target.append(el("p",job.error,job.status==="created"?"hint":"error"));if(/^\d+$/.test(String(job.listing_id))){let a=el("a","Open Etsy listing "+job.listing_id);a.href="https://www.etsy.com/your/shops/me/listing-editor/edit/"+job.listing_id;a.target="_blank";a.rel="noopener noreferrer";target.append(a)}}
+async function actualStatus(){if(!state.backendKey)throw Error("Connect backend in Settings.");let s=await api("/status");state.etsyStatus=s;if(s.connected&&String(state.names.shop||"")!==String(s.shop?.shop_id||""))await loadMissingNames(s).catch(()=>{});$("etsyConnection").textContent=s.connected?"Etsy connected: "+JSON.stringify(s.shop):s.configured?"Backend connected. Authorize Etsy shop.":"Backend connected. Configure app credentials first.";if(!s.connected)throw Error("Authorize your Etsy shop in Settings.");return s}
 $("oauthRedirect").value=chrome.identity.getRedirectURL("etsy");
-function connectedStatus(s){state.etsyStatus=s;$("etsyConnection").textContent=s.connected?"Etsy connected: "+JSON.stringify(s.shop):s.configured?"Backend connected. Authorize Etsy shop.":"Backend connected. Configure app credentials first.";$("cloudStatus").textContent=s.cloud?"Railway connected · "+s.storage:"Local backend · cloud backup unavailable.";return s}
+function connectedStatus(s){state.etsyStatus=s;if(s.connected)loadMissingNames(s).catch(()=>{});$("etsyConnection").textContent=s.connected?"Etsy connected: "+JSON.stringify(s.shop):s.configured?"Backend connected. Authorize Etsy shop.":"Backend connected. Configure app credentials first.";$("cloudStatus").textContent=s.cloud?"Railway connected · "+s.storage:"Local backend · cloud backup unavailable.";return s}
 $("backendConnect").onclick=async()=>{try{
  const origin=backendUrl($("backendUrl").value),key=$("backendKey").value.trim();if(!key)throw Error("Enter your backend access key.");
  if(origin.startsWith("https:")){if(!await chrome.permissions.request({origins:[origin+"/*"]}))throw Error("Railway host permission is required.")}
  let s=await localApi(key,"/status",undefined,origin);state.backendKey=key;state.backendOrigin=origin;await chrome.storage.local.set({backendOrigin:origin});await chrome.storage.session.set({backendKey:key,backendKeyOrigin:origin});connectedStatus(s);
 }catch(e){notice(e.message,true)}};
-$("connectEtsy").onclick=async()=>{if($("connectEtsy").disabled)return;$("connectEtsy").disabled=true;$("connectEtsy").textContent="Authorizing…";try{if(!state.backendKey)throw Error("Connect backend first.");let {url}=await api("/oauth/begin",{redirect:$("oauthRedirect").value});let result=await chrome.identity.launchWebAuthFlow({url,interactive:true});if(!result)throw Error("Etsy authorization cancelled.");await api("/oauth/finish",{url:result});await actualStatus();notice("Etsy authorized.")}catch(e){notice(e.message,true)}finally{$("connectEtsy").disabled=false;$("connectEtsy").textContent="Authorize Etsy shop"}};
-function loadDefaults(){showReference();syncReferenceControls();let d=state.etsyDefaults;for(const [k,id] of Object.entries({shipping_profile_id:"etsyDefaultShipping",readiness_state_id:"etsyDefaultProcessing",who_made:"etsyDefaultWho",when_made:"etsyDefaultWhen"}))$(id).value=d[k]||"";$("mappingTaxonomy").value=d.mapping?.[$("mappingCategory").value]||""}
-$("mappingCategory").onchange=()=>{$("mappingTaxonomy").value=state.etsyDefaults.mapping?.[$("mappingCategory").value]||"";if(taxonomy.length)showTaxonomy()};
+$("connectEtsy").onclick=async()=>{if($("connectEtsy").disabled)return;$("connectEtsy").disabled=true;$("connectEtsy").textContent="Authorizing…";try{if(!state.backendKey)throw Error("Connect backend first.");let {url}=await api("/oauth/begin",{redirect:$("oauthRedirect").value});let result=await chrome.identity.launchWebAuthFlow({url,interactive:true});if(!result)throw Error("Etsy authorization cancelled.");await api("/oauth/finish",{url:result});await loadMissingNames(await actualStatus());notice("Etsy authorized.")}catch(e){notice(e.message,true)}finally{$("connectEtsy").disabled=false;$("connectEtsy").textContent="Authorize Etsy shop"}};
+function loadDefaults(){showReference();syncReferenceControls();let d=state.etsyDefaults;for(const [k,id] of Object.entries({shipping_profile_id:"etsyDefaultShipping",readiness_state_id:"etsyDefaultProcessing",who_made:"etsyDefaultWho",when_made:"etsyDefaultWhen"}))$(id).value=d[k]||"";$("mappingTaxonomy").value=d.mapping?.[$("mappingCategory").value]||"";syncNames()}
+$("mappingCategory").onchange=()=>{$("mappingTaxonomy").value=state.etsyDefaults.mapping?.[$("mappingCategory").value]||"";if(taxonomy.length)showTaxonomy();syncNames()};
 $("saveEtsyDefaults").onclick=async()=>{let d=state.etsyDefaults;d.mapping=d.mapping||{};d.mapping[$("mappingCategory").value]=$("mappingTaxonomy").value;Object.assign(d,{shipping_profile_id:$("etsyDefaultShipping").value,readiness_state_id:$("etsyDefaultProcessing").value,who_made:$("etsyDefaultWho").value,when_made:$("etsyDefaultWhen").value.trim()});await chrome.storage.local.set({etsyDefaults:d});notice("Etsy defaults saved.")};
-function options(id,rows,value,label,target){let select=$(id);select.replaceChildren();select.append(new Option("Select",""));for(const r of rows){let v=value(r);if(v!=null)select.append(new Option(label(r),v))}select.hidden=false;select.onchange=()=>{$(target).value=select.value}}
-$("loadShipping").onclick=async()=>{try{await actualStatus();let x=await api("/shipping");options("shippingOptions",x.results||[],r=>r.shipping_profile_id,r=>(r.title||"Profile")+" ("+r.shipping_profile_id+")","etsyDefaultShipping")}catch(e){notice(e.message,true)}};
-$("loadProcessing").onclick=async()=>{try{await actualStatus();let x=await api("/processing");options("processingOptions",x.results||[],r=>r.readiness_state_id??r.readiness_state_definition_id,r=>(r.name||r.readiness_state||"Processing")+" ("+(r.readiness_state_id??r.readiness_state_definition_id)+")","etsyDefaultProcessing")}catch(e){notice(e.message,true)}};
+function options(id,rows,value,label,target){let select=$(id);select.replaceChildren();select.append(new Option("Select",""));for(const r of rows){let v=value(r);if(v!=null)select.append(new Option(label(r),v))}select.hidden=false;select.onchange=()=>{$(target).value=select.value;syncNames()}}
+$("loadShipping").onclick=async()=>{try{await actualStatus();await loadNames(["shipping"]);notice("Shipping profiles loaded.")}catch(e){notice(e.message,true)}};
+$("loadProcessing").onclick=async()=>{try{await actualStatus();await loadNames(["processing"]);notice("Processing profiles loaded.")}catch(e){notice(e.message,true)}};
 let taxonomy=[];
-function showTaxonomy(){let q=$("taxonomySearch").value.trim().toLowerCase();options("taxonomyOptions",taxonomy.filter(r=>r.label.toLowerCase().includes(q)&&($("mappingCategory").value==="Other"||/jewelry|jewellery/i.test(r.label))).slice(0,500),r=>r.id,r=>r.label+" ("+r.id+")","mappingTaxonomy")}
-$("loadTaxonomy").onclick=async()=>{try{await actualStatus();let x=await api("/taxonomy");taxonomy=[];function walk(rows,parent=""){for(let r of rows){let label=parent+r.name;if(!r.children?.length)taxonomy.push({id:r.id,label});walk(r.children||[],label+" / ")}}walk(x.results||[]);$("taxonomySearch").hidden=false;$("taxonomySearch").value="";showTaxonomy()}catch(e){notice(e.message,true)}};
+function showTaxonomy(){let q=$("taxonomySearch").value.trim().toLowerCase();options("taxonomyOptions",taxonomy.filter(r=>r.label.toLowerCase().includes(q)&&($("mappingCategory").value==="Other"||/jewelry|jewellery/i.test(r.label))).slice(0,500),r=>r.id,r=>r.label,"mappingTaxonomy")}
+$("loadTaxonomy").onclick=async()=>{try{await actualStatus();await loadNames(["taxonomy"]);taxonomy=(state.names.taxonomy||[]).map(([id,label])=>({id,label}));$("taxonomySearch").hidden=false;$("taxonomySearch").value="";showTaxonomy()}catch(e){notice(e.message,true)}};
 $("taxonomySearch").oninput=showTaxonomy;
 $("loadHistory").onclick=async()=>{try{let jobs=await api("/drafts");$("etsyHistory").replaceChildren();for(let j of jobs){let box=el("div");box.append(el("strong",j.sku));let status=el("div");renderJob(j,status);box.append(status);$("etsyHistory").append(box)}if(!jobs.length)$("etsyHistory").textContent="No actual draft jobs."}catch(e){notice(e.message,true)}};
 async function refreshActual(j){let result=await api("/drafts/"+j.etsyJob.id);j.etsyJob=result;if(result.status==="created"){j.status="etsy_created";j.error=""}else if(["queued","writing"].includes(result.status)){j.status="review";j.error=""}if(["uncertain","blocked"].includes(result.status)){j.status="error";j.error=[result.progress,result.error].filter(Boolean).join(": ")}await db.put(j);if(state.job?.id===j.id){state.job=j;renderJob(result,$("etsyProgress"));updateRetryButton(j);$("reviewStatus").textContent=statusLabels[j.status]||j.status;if(j.error)notice(j.error,true)}return result}
-async function submitActual(j,retry=false){if(j.etsyJob&&!retry)throw Error("Actual Etsy job already exists.");if(retry&&!retryEligible(j.etsyJob))throw Error("Retry is not allowed for this job.");await actualStatus();let p=livePayload(j,j.etsyDetails);let v=parseVariants(j.details.variants,j.details.dimensions);p.dimensions=v.dimensions;p.variants=v.rows;p.shared_quantity=!!j.details.sharedQuantity;p.material_template=!!j.details.materialTemplate;p.length_options=j.product.category==="Bracelets"?parseLengths(j.details.lengthOptions):[];p.auto_attributes=j.product.category==="Bracelets";p.source_facts=j.product.facts;Object.assign(p,referencePayload(j.product.category,p.taxonomy_id,state.etsyDefaults.reference,false));
-  p.images=await encodeImages(j.product.images);if(j.product.video)p.video=(await encodeImages([j.product.video]))[0];$("createEtsy").disabled=true;try{j.etsyJob=await api(retry?"/drafts/"+j.etsyJob.id+"/retry":"/drafts",retry?{...p,confirmed_no_draft:true}:p);j.error="";updateRetryButton(j);await db.put(j);renderJob(j.etsyJob,$("etsyProgress"));notice("Actual Etsy draft job submitted. Keep the backend running.");for(let i=0;i<180;i++){let r=await refreshActual(j);if(!["queued","writing"].includes(r.status)){if(r.status==="created")notice("API fields and inventory verified. Draft only; complete Etsy manual compliance checks before publishing.");return}await new Promise(r=>setTimeout(r,2000))}notice("Draft job is still running. Reopen product or refresh history later.")}catch(e){notice("Check Etsy draft history before retrying: "+e.message,true);throw e}finally{$("createEtsy").disabled=!!j.etsyJob}}
+async function submitActual(j,retry=false){if(j.etsyJob&&!retry)throw Error("Actual Etsy job already exists.");if(retry&&!retryEligible(j.etsyJob))throw Error("Retry is not allowed for this job.");await actualStatus();let p=livePayload(j,j.etsyDetails);let v=parseVariants(j.details.variants,j.details.dimensions);p.dimensions=v.dimensions;p.variants=v.rows;p.shared_quantity=!!j.details.sharedQuantity;p.material_template=!!j.details.materialTemplate;p.length_options=j.product.category==="Bracelets"?parseLengths(j.details.lengthOptions):[];p.auto_attributes=j.product.category!=="Other";p.source_facts=j.product.facts;Object.assign(p,referencePayload(j.product.category,p.taxonomy_id,state.etsyDefaults.reference,false));
+  p.images=await encodeImages(j.product.images);if(j.product.video)p.video=(await encodeImages([j.product.video]))[0];$("createEtsy").disabled=true;try{j.etsyJob=await api(retry?"/drafts/"+j.etsyJob.id+"/retry":"/drafts",retry?{...p,confirmed_no_draft:true}:p);j.error="";updateRetryButton(j);await db.put(j);renderJob(j.etsyJob,$("etsyProgress"));notice("Actual Etsy draft job submitted. Keep the backend running.");for(let i=0;i<180;i++){let r=await refreshActual(j);if(!["queued","writing"].includes(r.status)){if(r.status==="created")notice(r.error?"Draft saved. Add the listed attributes in Etsy, then complete compliance checks before publishing.":"API fields and inventory verified. Draft only; complete Etsy manual compliance checks before publishing.");return}await new Promise(r=>setTimeout(r,2000))}notice("Draft job is still running. Reopen product or refresh history later.")}catch(e){notice("Check Etsy draft history before retrying: "+e.message,true);throw e}finally{$("createEtsy").disabled=!!j.etsyJob}}
 let submitting=false;
 $("retryActual").onclick=async()=>{if(submitting)return;if(!confirm("I have checked Etsy Shop Manager and verified that no draft exists for this exact product. Retry the rejected draft with the corrected settings?"))return;submitting=true;$("retryActual").disabled=true;try{let j=await saveReview();await submitActual(j,true)}catch(e){notice(e.message,true)}finally{submitting=false;if(state.job)updateRetryButton(state.job)}};
 $("applyEtsyDefaults").onclick=()=>{if(!state.job)return;let d=defaultsFor(state.job.product.category);for(let [k,id] of Object.entries({taxonomy_id:"liveTaxonomy",shipping_profile_id:"liveShipping",readiness_state_id:"liveProcessing",who_made:"liveWho",when_made:"liveWhen"}))if(d[k])$(id).value=d[k];$("liveReviewConfirm").checked=false;notice("Etsy defaults applied. Verify each field and confirm before retrying.")};
@@ -256,7 +441,7 @@ $("createEtsy").onclick=async()=>{if(submitting||state.busy||state.job?.etsyJob)
     $("createEtsy").disabled=!state.job?.result||!!state.job.etsyJob;
   }};
 chrome.storage.local.get("etsyDefaults").then(s=>{state.etsyDefaults=s.etsyDefaults||{mapping:{}};loadDefaults()});
-(async()=>{let saved=await chrome.storage.local.get("backendOrigin"),session=await chrome.storage.session.get(["backendKey","backendKeyOrigin"]);state.backendOrigin=backendUrl(saved.backendOrigin);$("backendUrl").value=state.backendOrigin;if((session.backendKeyOrigin||"http://127.0.0.1:8765")===state.backendOrigin){state.backendKey=session.backendKey||"";$("backendKey").value=state.backendKey;if(state.backendKey)try{connectedStatus(await api("/status"))}catch{}}})().catch(e=>notice(e.message,true));
+(async()=>{await namesReady;let saved=await chrome.storage.local.get("backendOrigin"),session=await chrome.storage.session.get(["backendKey","backendKeyOrigin"]);state.backendOrigin=backendUrl(saved.backendOrigin);$("backendUrl").value=state.backendOrigin;if((session.backendKeyOrigin||"http://127.0.0.1:8765")===state.backendOrigin){state.backendKey=session.backendKey||"";$("backendKey").value=state.backendKey;if(state.backendKey)try{connectedStatus(await api("/status"))}catch{}}})().catch(e=>notice(e.message,true));
 
 
 function showReference(){
@@ -292,7 +477,7 @@ function syncReferenceControls(){
  const apply=(category,taxonomy,check,label,hint,length,lengthLabel)=>{
    const e=referenceEligibility(category,taxonomy,ref);
    check.disabled=true;check.checked=false;
-   label.hidden=true;hint.textContent=e.bracelet?"Etsy attributes are matched automatically to verified facts and material options; unknown fields stay blank.":e.message;
+   label.hidden=true;hint.textContent=category==="Other"?e.message:"Etsy attributes are matched automatically to verified facts and material options; unknown fields stay blank.";
    length.disabled=!e.bracelet;lengthLabel.hidden=!e.bracelet;
  };
  const category=form.category.value;
@@ -303,6 +488,6 @@ function syncReferenceControls(){
 
 // Explicit private cloud backup. Never send secrets, consent or API tokens.
 const backupBusy=async fn=>{if(state.busy||submitting)throw Error("Wait for the current listing operation to finish.");let buttons=[$("cloudBackup"),$("cloudRestore")];buttons.forEach(b=>b.disabled=true);try{let s=await api("/status");if(!s.cloud)throw Error("Connect the Railway cloud backend first.");await fn()}finally{buttons.forEach(b=>b.disabled=false)}};
-$("cloudBackup").onclick=async()=>{try{if(!confirm("Back up saved products, photos and defaults to your private Railway storage? Existing snapshots with the same product ID will be replaced."))return;await backupBusy(async()=>{let jobs=await db.summaries(),n=0,failed=0;for(let row of jobs){try{let j=await db.get(row.id);if(["queued","generating"].includes(j.status))throw Error("Product generation still pending");let product={...j.product,images:await encodeImages(j.product.images),video:j.product.video?(await encodeImages([j.product.video]))[0]:null};await api("/backups",{...j,product});n++}catch(e){failed++;notice(row.sku+": "+e.message,true)}$("cloudStatus").textContent=`Backed up ${n}/${jobs.length}; ${failed} skipped or failed.`}await api("/backup-settings",{mode:state.mode,model:state.model,saleDefaults:state.saleDefaults,etsyDefaults:state.etsyDefaults});notice(`Backup complete: ${n} product(s), ${failed} skipped or failed. Defaults saved.`,failed>0)})}catch(e){notice(e.message,true)}};
+$("cloudBackup").onclick=async()=>{try{if(!confirm("Back up saved products, photos and defaults to your private Railway storage? Existing snapshots with the same product ID will be replaced."))return;await backupBusy(async()=>{let jobs=await db.summaries(),n=0,failed=0;for(let row of jobs){try{let j=await db.get(row.id);if(["queued","generating"].includes(j.status))throw Error("Product generation still pending");let product={...j.product,images:await encodeImages(j.product.images),video:j.product.video?(await encodeImages([j.product.video]))[0]:null};await api("/backups",{...j,product});n++}catch(e){failed++;notice(row.sku+": "+e.message,true)}$("cloudStatus").textContent=`Backed up ${n}/${jobs.length}; ${failed} skipped or failed.`}await api("/backup-settings",{mode:state.mode,model:state.model,saleDefaults:state.saleDefaults,etsyDefaults:state.etsyDefaults,productTemplates:state.templates});notice(`Backup complete: ${n} product(s), ${failed} skipped or failed. Defaults saved.`,failed>0)})}catch(e){notice(e.message,true)}};
 function restoreBlob(m){let bytes=Uint8Array.from(atob(m.data),c=>c.charCodeAt(0));const {data,...meta}=m;return {...meta,blob:new Blob([bytes],{type:m.mime})}}
-$("cloudRestore").onclick=async()=>{try{if(!confirm("Restore missing products? Existing local products will be skipped. Saved listing defaults will replace local defaults. No Etsy writes will occur."))return;await backupBusy(async()=>{let local=await db.summaries(),known=new Set(local.map(j=>j.sku.toLowerCase())),rows=await api("/backups"),n=0,failed=0;for(let r of rows){if(known.has(r.sku.toLowerCase()))continue;try{let j=await api("/backups/"+r.id);j.product.images=j.product.images.map(restoreBlob);if(j.product.video)j.product.video=restoreBlob(j.product.video);if(j.etsyJob){try{j.etsyJob=await api("/drafts/"+j.etsyJob.id);j.status=j.etsyJob.status==="created"?"etsy_created":"error"}catch{j.status="error";j.error="Historical Etsy job not migrated. Inspect Etsy; do not submit again.";}}if(j.details)j.details.confirm=false;if(j.etsyDetails)j.etsyDetails.confirm=false;await db.add(j);known.add(r.sku.toLowerCase());n++}catch(e){failed++;notice(r.sku+": "+e.message,true)}}let settings=await api("/backup-settings");await chrome.storage.local.set(settings);Object.assign(state,settings);$("mode").value=state.mode;$("model").value=state.model;$("modeBadge").textContent=state.mode==="mock"?"Demo":"Gemini AI";for(const [field,id] of Object.entries({price:"defaultPrice",quantity:"defaultQuantity",production:"defaultProduction",shipping:"defaultShipping"}))$(id).value=state.saleDefaults[field]||"";loadDefaults();await refresh();notice(`Restored ${n} missing product(s); ${failed} failed. Existing products unchanged.`,failed>0)})}catch(e){notice(e.message,true)}};
+$("cloudRestore").onclick=async()=>{try{if(!confirm("Restore missing products? Existing local products will be skipped. Saved listing defaults will replace local defaults. No Etsy writes will occur."))return;await backupBusy(async()=>{let local=await db.summaries(),known=new Set(local.map(j=>j.sku.toLowerCase())),rows=await api("/backups"),n=0,failed=0;for(let r of rows){if(known.has(r.sku.toLowerCase()))continue;try{let j=await api("/backups/"+r.id);j.product.images=j.product.images.map(restoreBlob);if(j.product.video)j.product.video=restoreBlob(j.product.video);if(j.etsyJob){try{j.etsyJob=await api("/drafts/"+j.etsyJob.id);j.status=j.etsyJob.status==="created"?"etsy_created":"error"}catch{j.status="error";j.error="Historical Etsy job not migrated. Inspect Etsy; do not submit again.";}}if(j.details)j.details.confirm=false;if(j.etsyDetails)j.etsyDetails.confirm=false;await db.add(j);known.add(r.sku.toLowerCase());n++}catch(e){failed++;notice(r.sku+": "+e.message,true)}}let settings=await api("/backup-settings");settings.productTemplates=mergeTemplates(state.templates,settings.productTemplates);await chrome.storage.local.set({...settings,productTemplates:settings.productTemplates});state.templates=settings.productTemplates;renderTemplates();Object.assign(state,settings);$("mode").value=state.mode;$("model").value=state.model;$("modeBadge").textContent=state.mode==="mock"?"Demo":"Gemini AI";for(const [field,id] of Object.entries({price:"defaultPrice",quantity:"defaultQuantity",production:"defaultProduction",shipping:"defaultShipping"}))$(id).value=state.saleDefaults[field]||"";loadDefaults();await refresh();notice(`Restored ${n} missing product(s); ${failed} failed. Existing products unchanged.`,failed>0)})}catch(e){notice(e.message,true)}};
