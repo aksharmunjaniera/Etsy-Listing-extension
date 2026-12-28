@@ -1,4 +1,4 @@
-import os, copy, unicodedata, zlib, base64, hashlib, json, re, secrets, sqlite3, threading, time, urllib.parse as up, urllib.request as ur, urllib.error
+import os, copy, unicodedata, zlib, base64, hashlib, json, re, secrets, sqlite3, threading, time, urllib.parse as up, urllib.request as ur, urllib.error, http.client
 from pathlib import Path
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,7 +31,9 @@ with db() as c:
     c.execute("CREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY,sku TEXT UNIQUE COLLATE NOCASE,status TEXT,request TEXT,listing_id TEXT,error TEXT,progress TEXT,created REAL)")
     c.execute("CREATE TABLE IF NOT EXISTS cloud_backups(id TEXT PRIMARY KEY, sku TEXT UNIQUE COLLATE NOCASE, payload TEXT, updated REAL)")
     c.execute("CREATE TABLE IF NOT EXISTS cloud_settings(id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT)")
-    c.execute("UPDATE drafts SET status='uncertain',error='Server stopped during external write. Inspect Etsy before retrying.',progress='Review manually' WHERE status='writing'")
+    c.execute("UPDATE drafts SET status='uncertain',error='Server stopped before the draft was finished. Click Resume draft.',progress='Review manually' WHERE status='writing'")
+    # A queued job that already has a listing was waiting to be resumed.
+    if CLOUD:c.execute("UPDATE drafts SET status='uncertain',error='Server restarted before the draft was finished. Click Resume draft.',progress='Interrupted' WHERE status='queued' AND listing_id IS NOT NULL")
     if CLOUD:c.execute("UPDATE drafts SET status='blocked',error='Server restarted before write. Check Etsy and explicitly retry.',progress='Interrupted before write' WHERE status='queued'")
 LOCK=threading.RLock();TOKEN={};OAUTH={}
 # Cloud mode encrypts persisted OAuth state with a dedicated stable secret.
@@ -119,9 +121,27 @@ def safe_detail(raw,ctype,encoding,allow_complete):
         if "json" in ctype.lower():return "JSON parse failed; decoded bytes="+str(len(decoded))+"; prefix type="+("object" if decoded.lstrip().startswith(b"{") else "array" if decoded.lstrip().startswith(b"[") else "other")
     return "No validation detail returned"
 
+class EtsyHTTPError(RuntimeError):
+    status=0;retry_after=0
+def temporary(e):
+    """An outage or lost connection. The request may still have reached Etsy."""
+    return isinstance(e,(OSError,http.client.HTTPException)) or bool(re.match(r"Etsy HTTP 50[0234]\b",str(e)))
+def retry_wait(e,method,attempt):
+    """Seconds until a safe repeat, or None. 429 was not processed; after an outage only GET and PUT can be repeated without a duplicate."""
+    if attempt>=2:return None
+    if getattr(e,"status",0)==429:
+        wait=max(e.retry_after,2**attempt);return wait if wait<=20 else None
+    return 1.5*2**attempt if temporary(e) and method in ("GET","PUT") else None
 def request(url,method="GET",data=None,headers=None):
+    for attempt in range(3):
+        try:return request_once(url,method,data,headers)
+        except Exception as e:
+            wait=retry_wait(e,method,attempt)
+            if wait is None:raise
+        time.sleep(wait)
+def request_once(url,method,data,headers):
     try:
-        with ur.urlopen(ur.Request(url,data=data,headers={"Accept-Encoding":"identity",**(headers or {})},method=method),timeout=75) as r:
+        with ur.urlopen(ur.Request(url,data=data,headers={"Accept-Encoding":"identity",**(headers or {})},method=method),timeout=30 if method=="GET" else 75) as r:
             return json.loads(decode_response(r.read(),r.headers.get("Content-Encoding",""),32*1024*1024))
     except urllib.error.HTTPError as e:
         raw=e.read(8192);ctype=e.headers.get("Content-Type","unknown");encoding=e.headers.get("Content-Encoding","identity")
@@ -132,7 +152,9 @@ def request(url,method="GET",data=None,headers=None):
             v=e.headers.get(k,"")
             if v and re.fullmatch(r"[A-Za-z0-9_=.:-]{1,160}",v):trace.append(k+"="+v)
         meta=f"Content-Type={ctype[:60]}; Content-Encoding={encoding[:25]}; response bytes={len(raw)}; "+(", ".join(trace)[:120] or "no request ID")
-        raise RuntimeError(f"Etsy HTTP {e.code}: {detail}; {meta}; Retry-After: {e.headers.get('Retry-After','n/a')}") from None
+        error=EtsyHTTPError(f"Etsy HTTP {e.code}: {detail}; {meta}; Retry-After: {e.headers.get('Retry-After','n/a')}")
+        error.status=e.code;after=str(e.headers.get("Retry-After",""));error.retry_after=int(after) if after.isdigit() else 0
+        raise error from None
 
 def form(url,method,payload,headers=None):return request(url,method,up.urlencode({k: ",".join(map(str,v)) if isinstance(v,(tuple,list)) else v for k,v in payload.items()}).encode(),{"Content-Type":"application/x-www-form-urlencoded; charset=utf-8","Accept":"application/json",**(headers or {})})
 def js(url,method,payload,headers=None):return request(url,method,json.dumps(payload).encode(),{"Content-Type":"application/json",**(headers or {})})
@@ -494,7 +516,7 @@ def verify_listing(actual,p):
     for k in ("title","description"):
         if html.unescape(str(actual.get(k,""))).replace("\r\n","\n").strip()!=str(p[k]).replace("\r\n","\n").strip():raise ValueError("Listing verification mismatch: "+k)
     for k in ("taxonomy_id","shipping_profile_id","who_made","when_made"):
-        if str(actual.get(k))!=str(p[k]):raise ValueError("Listing verification mismatch: "+k)
+        if re.sub(r"^2020_20\d\d$","2020_now",str(actual.get(k)))!=re.sub(r"^2020_20\d\d$","2020_now",str(p[k])):raise ValueError("Listing verification mismatch: "+k)
     for k,expected in (("tags",p["tags"]),("materials",normalize_materials(p.get("materials","")))):
         if {str(v).strip().casefold() for v in actual.get(k,[])}!={str(v).strip().casefold() for v in expected}:raise ValueError("Listing verification mismatch: "+k)
     if actual.get("listing_type",actual.get("type","physical"))!="physical":raise ValueError("Unexpected listing type")
@@ -621,8 +643,23 @@ def diagnostics(id):
     return {"sku":r["sku"],"status":r["status"],"listing_id":r["listing_id"],"stage":r["progress"],"error":r["error"],"method":"POST","path":"/v3/application/shops/{shop_id}/listings","encoding":"application/x-www-form-urlencoded; charset=utf-8","fields_note":"Fields reconstructed using the current serializer; a previous failed attempt may differ.","source_materials":p.get("materials",""),"fields":{k:v for k,v in body.items() if k not in ("description",)},"description_length":len(body["description"]),"inventory_plan":diagnostic_inventory(p),"length_options":p.get("length_options",[]),"expected_attribute_values":{ATTRIBUTE_NAMES[k][0]:sorted(v) for k,v in attribute_choices(p).items()},"matched_attribute_plan":p.get("_attributes",[]),"unmapped_attributes":p.get("_attribute_gaps",[]),"category":p.get("category"),"images":[{"kind":i.get("kind"),"mime":i.get("mime")} for i in p.get("images",[])]}
 def edit(id,**fields):
     with db() as c:c.execute("UPDATE drafts SET "+",".join(k+"=?" for k in fields)+" WHERE id=?",(*fields.values(),id))
+def prepare(p,step=lambda text:None):
+    """Every read-only Etsy check. Returns the payload with shop-bound settings and attributes."""
+    step("Validating Etsy category and shop profiles");preflight(p)
+    # Do not allow client-provided internal payload keys to bypass shop-bound reference reads.
+    p={k:v for k,v in p.items() if not k.startswith("_")}
+    p["when_made"]=current_when_made(p["when_made"])
+    apply_reference(p)
+    if p.get("auto_attributes") and p.get("category") in JEWELRY_CATEGORIES:
+        step("Matching verified Etsy category attributes")
+        p["_attributes"]=taxonomy_attributes(p)
+    return p
 def submit(p):
-    validate(p);target=shopid();p={**p,"target_shop_id":target}
+    validate(p)
+    with db() as c:
+        if c.execute("SELECT 1 FROM drafts WHERE sku=?",(p["sku"],)).fetchone():raise sqlite3.IntegrityError("Duplicate SKU")
+    # Wrong settings are reported now, before a job exists.
+    target=shopid();prepare(p);p={**p,"target_shop_id":target}
     id=secrets.token_hex(12)
     with db() as c:c.execute("INSERT INTO drafts VALUES(?,?,?,?,?,?,?,?)",(id,p["sku"],"queued",json.dumps(media_save(p)),None,"","Queued",time.time()))
     return row(id)
@@ -630,7 +667,7 @@ def retry_rejected(id,p):
     # Only a specific previous create rejection with no returned listing ID, or a
     # job blocked before any external write. All other uncertain states stay locked.
     if p.pop("confirmed_no_draft",False) is not True:raise ValueError("Confirm manually that no corresponding Etsy draft exists")
-    validate(p);target=shopid()
+    validate(p);target=shopid();prepare(p)
     with db() as c:
         old=c.execute("SELECT status,sku,listing_id,progress,error,request FROM drafts WHERE id=?",(id,)).fetchone()
         if not old:raise ValueError("Draft job not found")
@@ -640,30 +677,88 @@ def retry_rejected(id,p):
         cur=c.execute("UPDATE drafts SET status='queued',request=?,error='',progress='Queued after explicit no-draft confirmation' WHERE id=? AND status=? AND listing_id IS NULL",(json.dumps(media_save({**p,"target_shop_id":target})),id,old["status"]))
         if cur.rowcount!=1:raise ValueError("Job state changed; refresh history")
     return row(id)
+def find_draft(p,created):
+    """The draft of a job whose create response was lost: same title, created after the job, not used by another job."""
+    import html
+    with db() as c:used={str(r[0]) for r in c.execute("SELECT listing_id FROM drafts WHERE listing_id IS NOT NULL")}|{REFERENCE_ID}
+    rows=get("shops/"+shopid()+"/listings?state=draft&limit=100&sort_on=created&sort_order=desc").get("results",[])
+    found=[str(r["listing_id"]) for r in rows if str(r["listing_id"]) not in used and html.unescape(str(r.get("title",""))).strip()==p["title"].strip() and int(r.get("created_timestamp") or r.get("creation_timestamp") or 0)>=created-120]
+    if len(found)>1:raise ValueError("Several Etsy drafts have this title: "+", ".join(found)+". Delete the extra ones in Etsy first.")
+    return found[0] if found else None
+def job_request(id):
+    with db() as c:r=c.execute("SELECT status,listing_id,request,created,progress FROM drafts WHERE id=?",(id,)).fetchone()
+    if not r:raise ValueError("Draft job not found")
+    p=json.loads(r["request"])
+    if str(p.get("target_shop_id"))!=shopid():raise ValueError("This job belongs to a different Etsy shop")
+    return dict(r),p
+def resume(id):
+    """Continue an unfinished draft on the same Etsy listing. Never creates a listing."""
+    job,p=job_request(id)
+    if job["status"]!="uncertain":raise ValueError("Only an unfinished draft can be resumed")
+    lid=job["listing_id"] or find_draft(p,job["created"])
+    if not lid:raise ValueError("Etsy has no draft with this title. Free the SKU, then create the draft again.")
+    check_draft(lid)
+    with db() as c:
+        if c.execute("UPDATE drafts SET status='queued',listing_id=?,error='',progress='Queued to resume' WHERE id=? AND status='uncertain'",(lid,id)).rowcount!=1:raise ValueError("Job state changed; refresh history")
+    return row(id)
+def release(id):
+    """Free the SKU of a job whose Etsy draft no longer exists. The job stays in the history."""
+    job,p=job_request(id);lid=job["listing_id"]
+    if job["status"] not in ("created","uncertain","blocked"):raise ValueError("Wait until the current draft job finishes")
+    if lid:
+        try:state=str(get("listings/"+str(lid)).get("state"))
+        except RuntimeError as e:
+            if getattr(e,"status",0)!=404:raise
+            state="removed"
+        if state!="removed":raise ValueError("Listing "+str(lid)+" still exists in Etsy (state: "+state+"). Delete it there first.")
+    elif job["status"]=="uncertain":
+        lid=find_draft(p,job["created"])
+        if lid:raise ValueError("Etsy has a draft with this title: "+lid+". Click Resume draft, or delete it in Etsy first.")
+    with db() as c:
+        if c.execute("UPDATE drafts SET sku=sku||' (freed '||id||')',status='released',error='',progress='No Etsy draft; SKU freed' WHERE id=? AND status=?",(id,job["status"])).rowcount!=1:raise ValueError("Job state changed; refresh history")
+    return row(id)
+def upload_photo(lid,im,rank):
+    for attempt in range(3):
+        try:return image_write(lid,im,rank)
+        except Exception as e:
+            if attempt==2 or not temporary(e):raise
+        # The photo may have arrived although the answer was lost.
+        time.sleep(1.5*2**attempt)
+        if rank in photo_ranks(lid):return
+def photo_ranks(lid):
+    return sorted(int(x.get("rank",0)) for x in get("listings/"+str(lid)+"/images").get("results",[]))
+def finished_parts(lid,p,expected):
+    """What an unfinished draft already has. Stops when someone changed it in Etsy, instead of overwriting that work."""
+    try:verify_listing(check_draft(lid),p)
+    except ValueError as e:raise ValueError("The draft was changed in Etsy, so it was left as it is. Finish it there. "+str(e)) from None
+    ranks=photo_ranks(lid)
+    if ranks!=list(range(1,len(ranks)+1)) or len(ranks)>len(p["images"]):raise ValueError("The photos were changed in Etsy, so the draft was left as it is. Finish it there.")
+    video=bool(p.get("video")) and any(x.get("video_id") and x.get("video_state","active")!="deleted" for x in get("listings/"+str(lid)+"/videos").get("results",[]))
+    current=get(inventory_path(lid));products=[x for x in current.get("products",[]) if not x.get("is_deleted")];stocked=False
+    if len(products)>1 or any(x.get("sku") or x.get("property_values") for x in products):
+        try:verify_inventory(current,expected);stocked=True
+        except (ValueError,KeyError,TypeError) as e:raise ValueError("The variations were changed in Etsy, so the draft was left as it is. Finish it there. "+str(e)) from None
+    return len(ranks),video,stocked
 def process(id):
-    with db() as c:r=c.execute("SELECT request FROM drafts WHERE id=?",(id,)).fetchone()
-    stored=json.loads(r[0]);started=False
+    with db() as c:r=c.execute("SELECT request,listing_id FROM drafts WHERE id=?",(id,)).fetchone()
+    stored=json.loads(r["request"]);lid=r["listing_id"];resuming=started=bool(lid)
     try:
         p=media_load(stored);validate(p)
         if p.get("target_shop_id")!=shopid():raise ValueError("Connected shop changed; draft blocked")
-        edit(id,progress="Validating Etsy category and shop profiles");preflight(p)
-        # Do not allow client-provided internal payload keys to bypass shop-bound reference reads.
-        p={k:v for k,v in p.items() if not k.startswith("_")}
-        p["when_made"]=current_when_made(p["when_made"])
-        apply_reference(p)
-        if p.get("auto_attributes") and p.get("category") in JEWELRY_CATEGORIES:
-            edit(id,progress="Matching verified Etsy category attributes")
-            p["_attributes"]=taxonomy_attributes(p)
-        edit(id,progress="Creating Etsy draft",request=json.dumps({**p,"images":stored["images"],**({"video":stored["video"]} if stored.get("video") else {})}));started=True
-        d=create(p);lid=str(d["listing_id"]);edit(id,listing_id=lid)
-        check_draft(lid)
+        p=prepare(p,lambda text:edit(id,progress=text));expected_inventory=inventory(p);photos,video,stocked=0,False,False
+        if resuming:
+            edit(id,progress="Checking the existing draft");photos,video,stocked=finished_parts(lid,p,expected_inventory)
+        else:
+            edit(id,progress="Creating Etsy draft",request=json.dumps({**p,"images":stored["images"],**({"video":stored["video"]} if stored.get("video") else {})}));started=True
+            d=create(p);lid=str(d["listing_id"]);edit(id,listing_id=lid)
+            check_draft(lid)
         for rank,im in enumerate(p["images"],1):
-            edit(id,progress=f"Uploading photo {rank}/{len(p['images'])}");image_write(lid,im,rank)
-        if p.get("video"):
+            if rank>photos:edit(id,progress=f"Uploading photo {rank}/{len(p['images'])}");upload_photo(lid,im,rank)
+        if p.get("video") and not video:
             edit(id,progress="Uploading product video");video_write(lid,p["video"])
-        edit(id,progress="Setting SKU and inventory");check_draft(lid)
-        expected_inventory=inventory(p)
-        js(BASE+inventory_path(lid),"PUT",expected_inventory,auth())
+        if not stocked:
+            edit(id,progress="Setting SKU and inventory");check_draft(lid)
+            js(BASE+inventory_path(lid),"PUT",expected_inventory,auth())
         if p.get("_attributes"):
             edit(id,progress="Applying verified product attributes");attributes_write(lid,p["_attributes"])
         if lengths(p):
@@ -686,7 +781,7 @@ def process(id):
         else:edit(id,status="created",progress="Verified Etsy draft",error="")
     except Exception as e:
         phase=row(id)["progress"]
-        edit(id,status="uncertain" if started else "blocked",progress="Failed at: "+phase,error=("Draft ID "+str(row(id)["listing_id"])+" exists; inspect it and never retry create. " if row(id)["listing_id"] else "An external write may have completed; inspect Etsy before retrying. " if started else "")+str(e)[:900])
+        edit(id,status="uncertain" if started else "blocked",progress="Failed at: "+phase,error=("Draft "+str(row(id)["listing_id"])+" exists in Etsy but is not finished. Click Resume draft. Cause: " if row(id)["listing_id"] else "Etsy may have created the draft. Cause: " if started else "")+str(e)[:900])
 def worker():
     while True:
         with db() as c:r=c.execute("SELECT id FROM drafts WHERE status='queued' ORDER BY created LIMIT 1").fetchone()
@@ -786,6 +881,8 @@ class H(BaseHTTPRequestHandler):
             if method=="POST" and path=="/attributes/preview":return self.out(200,attribute_preview(p))
             if method=="POST" and path=="/drafts":return self.out(201,submit(p))
             if method=="POST" and re.fullmatch(r"/drafts/[a-f0-9]{24}/retry",path):return self.out(200,retry_rejected(path.split("/")[2],p))
+            if method=="POST" and re.fullmatch(r"/drafts/[a-f0-9]{24}/resume",path):return self.out(200,resume(path.split("/")[2]))
+            if method=="POST" and re.fullmatch(r"/drafts/[a-f0-9]{24}/release",path):return self.out(200,release(path.split("/")[2]))
             if method=="GET" and re.fullmatch(r"/drafts/[a-f0-9]{24}/diagnostics",path):return self.out(200,diagnostics(path.split("/")[2]))
             if method=="GET" and re.fullmatch(r"/drafts/[a-f0-9]{24}",path):return self.out(200,row(path.split("/")[-1]))
             if method=="GET" and path=="/drafts":
