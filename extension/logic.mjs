@@ -37,7 +37,7 @@ export function contentIssues(r){
   if(new Set(v.tags.map(t=>t.toLowerCase())).size!==v.tags.length)out.push(issue("tags","Remove duplicate tags."));
   return out;
 }
-export function cleanResult(r){requireNone(contentIssues(r));return normalizedResult(r)}
+export function cleanResult(r,allow=[]){requireNone(contentIssues(r).filter(i=>!allow.includes(i.field)));return normalizedResult(r)}
 function inspectVariants(raw,dims){
   let errors=[],dimensions=trim(dims).split(",").map(trim).filter(Boolean),rows=[],skus=new Set(),combos=new Set();
   if(dimensions.length>3||new Set(dimensions.map(x=>x.toLowerCase())).size!==dimensions.length)errors.push(issue("dimensions","Use at most three unique variation dimensions."));

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {prepareGeneratedListing} from "../extension/ai.mjs";
+import {prepareGeneratedListing,repairTags,listingPrompt,generate} from "../extension/ai.mjs";
 import {validateProduct,mockGenerate,cleanResult,parseVariants,verifyDraft,productIssues,draftIssues,autofillSaleDetails,localSimulationDetails} from "../extension/logic.mjs";
 const photo={name:"test.png",mime:"image/png",kind:"original",blob:new Blob(["test"],{type:"image/png"})};
 const p={sku:"ERA-25346",name:"Oval Diamond Hoop Earrings",category:"Earrings",facts:"Verified test details",materials:"Gold",images:[photo]};
@@ -32,3 +32,37 @@ test("simulated draft gates",()=>{assert.equal(verifyDraft(p,mockGenerate(p),d).
 test("all missing and invalid fields are reported together",()=>{const issues=draftIssues({...p,images:[]},{title:"",description:"",tags:["same","same"]},{price:"",quantity:"",production:"",shipping:"",dimensions:"Gold",variants:"bad"});for(const f of ["photos","title","description","tags","price","quantity","production","shipping","variants"])assert.ok(issues.some(i=>i.field===f),f);assert.equal(draftIssues(p,mockGenerate(p),{...d,confirm:false}).length,0);assert.equal(productIssues({...p,sku:"",name:"",facts:"",images:[]}).length,4);assert.throws(()=>verifyDraft(p,mockGenerate(p),{...d,price:"",quantity:"",production:"",shipping:""}),e=>e.issues.length===4)});
 
 test("autofill precedence and isolated demo fixtures",()=>{let actual=autofillSaleDetails({price:"125.50",quantity:"2"},{quantity:"3"});assert.equal(actual.price,"125.50");assert.equal(actual.quantity,"3");assert.equal(actual.production,"");let sim=localSimulationDetails(actual);assert.deepEqual(sim.demoFields,["production","shipping"]);assert.equal(actual.production,"");assert.match(sim.details.production,/DEMO ONLY/);assert.equal(sim.details.price,"125.50");assert.equal(draftIssues(p,mockGenerate(p),sim.details).length,0);assert.equal(localSimulationDetails({price:"0"}).details.price,"0");assert.equal(draftIssues(p,mockGenerate(p),localSimulationDetails({price:"0"}).details).some(x=>x.field==="price"),true)});
+
+test("Gemini tags are repaired without losing the listing",()=>{
+  assert.deepEqual(repairTags(["Gold ring","gold  ring","rings & bands","14k, gift","x".repeat(21),"Women’s ring!",7,""]),["Gold ring","rings and bands","14k","gift","Women's ring"]);
+  assert.deepEqual(repairTags("gold ring"),[]);
+  const raw=mockGenerate(p),result=prepareGeneratedListing({...raw,tags:["gold ring"]},p);
+  assert.equal(result.title,raw.title);
+  assert.match(result.warnings[0],/Add 12 more/);
+  assert.throws(()=>cleanResult(result),/exactly 13 tags/);
+});
+test("listing prompt follows the category and assumes no material",()=>{
+  const prompt=listingPrompt({...p,category:"Rings"});
+  assert.match(prompt,/heading Ring Details/);
+  assert.match(prompt,/fewer than 15 words/);
+  assert.match(prompt,/Do not assume the piece is gold/);
+});
+test("generation retries, falls back and tops up tags",async()=>{
+  const real=globalThis.fetch,settings={mode:"gemini",key:"k",consent:true},input={...p,images:[]},raw=mockGenerate(p);
+  const reply=body=>Response.json({candidates:[{content:{parts:[{text:JSON.stringify(body)}]}}],usageMetadata:{totalTokenCount:10}});
+  const fail=status=>new Response("{}",{status});
+  async function run(replies){
+    const bodies=[];globalThis.fetch=async(url,init)=>{bodies.push(JSON.parse(init.body));return replies.shift()};
+    return {...await generate(input,settings,undefined,async()=>{}),bodies};
+  }
+  try{
+    const ok=await run([fail(503),fail(400),reply({...raw,tags:raw.tags.slice(0,11)}),reply({tags:["spare one","spare two"]})]);
+    assert.equal(ok.result.tags.length,13);
+    assert.equal(ok.usage.totalTokenCount,20);
+    assert.ok(ok.bodies[0].generationConfig.responseJsonSchema);
+    assert.equal(ok.bodies[2].generationConfig.responseJsonSchema,undefined);
+    const short=await run([reply({...raw,tags:["one"]}),fail(403)]);
+    assert.equal(short.result.tags.length,1);
+    await assert.rejects(run([fail(429),fail(429),fail(429)]),/HTTP 429/);
+  }finally{globalThis.fetch=real}
+});
