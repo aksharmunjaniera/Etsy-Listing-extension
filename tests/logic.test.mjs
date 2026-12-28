@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {prepareGeneratedListing,repairTags,listingPrompt,generate,generatePart,composeDescription,safeAltTexts,activeModel,MODELS} from "../extension/ai.mjs";
+import {prepareGeneratedListing,repairTags,listingPrompt,generate,generatePart,safeAltTexts,activeModel,MODELS} from "../extension/ai.mjs";
 import {validateProduct,mockGenerate,cleanResult,parseVariants,verifyDraft,productIssues,draftIssues,autofillSaleDetails,localSimulationDetails} from "../extension/logic.mjs";
 const photo={name:"test.png",mime:"image/png",kind:"original",blob:new Blob(["test"],{type:"image/png"})};
 const p={sku:"ERA-25346",name:"Oval Diamond Hoop Earrings",category:"Earrings",facts:"Verified test details",materials:"Gold",images:[photo]};
@@ -67,11 +67,6 @@ test("generation retries, falls back and tops up tags",async()=>{
   }finally{globalThis.fetch=real}
 });
 
-test("descriptions always follow the ERA format",()=>{
-  const text=composeDescription({intro:"Intro sentence.",details:[{label:"Care",value:"Soft brush"},{label:"product type",value:"Tennis bracelet"},{label:"Unknown",value:"x"},{label:"Length",value:" "}]},"Bracelets","Line one\nLine two");
-  assert.equal(text,"Intro sentence.\n\nBracelet Details\n• Product type: Tennis bracelet\n• Care: Soft brush\n\nShipping\nLine one\nLine two");
-  assert.equal(composeDescription({description:"Plain text"},"Rings"),"Plain text");
-});
 test("one part is generated alone, without photos",async()=>{
   const real=globalThis.fetch,settings={mode:"gemini",key:"k",consent:true,photoDetail:"medium",shippingNote:"Ships soon"},current={...mockGenerate(p),title:"Old title"},sent=[];
   let answer;globalThis.fetch=async(url,init)=>{sent.push({url,...JSON.parse(init.body)});return Response.json({candidates:[{content:{parts:[{text:JSON.stringify(answer)}]},finishReason:answer.stop}],usageMetadata:{totalTokenCount:5}})};
@@ -86,7 +81,10 @@ test("one part is generated alone, without photos",async()=>{
     const tags=(await generatePart("tags",p,current,settings)).value;
     assert.deepEqual([tags.length,...tags.slice(0,3)],[13,"fresh tag","second tag",current.tags[0]]);
     answer={intro:"Intro.",details:[{label:"Material",value:"Gold"}]};
-    assert.match((await generatePart("description",{...p,category:"Rings"},current,settings)).value,/^Intro\.\n\nRing Details\n• Material: Gold\n\nShipping\nShips soon$/);
+    const text=(await generatePart("description",{...p,category:"Rings"},current,settings)).value;
+    assert.match(text,/^Intro\.\n\nRing Details\n• Product type: Ring\n/);assert.match(text,/\n• Material: Gold\n/);assert.match(text,/\n\nShipping\nShips soon$/);
+    answer={};await assert.rejects(generatePart("description",p,current,settings),/no usable description/);
+    answer={title:"Ring",tags:current.tags};await assert.rejects(generate({...p,images:[]},settings),/no usable description/);
     answer={title:" "};await assert.rejects(generatePart("title",p,current,settings),/no usable title/);
     answer={title:"x",stop:"MAX_TOKENS"};await assert.rejects(generatePart("title",p,current,settings),/cut off/);
     await assert.rejects(generatePart("title",p,current,{...settings,consent:false}),/Allow sending/);

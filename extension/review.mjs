@@ -27,7 +27,7 @@ $("acceptCategory").onclick=async()=>{try{
 const tagChips=tagEditor({list:$("tagChips"),input:$("tagInput"),counter:$("tagSize"),add:$("tagAdd"),source:$("tags")});
 export function showNotes(job){
   const r=job.result||{};
-  $("suggestions").textContent=[r.attributes?"Suggested attributes: "+r.attributes:"",r.observations,...(r.warnings||[]),...(job.detailNotes?.length?["From the product details image:",...job.detailNotes]:[]),job.usage?.totalTokenCount?"AI: "+job.usage.totalTokenCount.toLocaleString("en-US")+" tokens":""].filter(Boolean).join("\n");
+  $("suggestions").textContent=[r.attributes?"Suggested attributes: "+r.attributes:"",r.observations,...(r.warnings||[]),...(job.descriptionNotes||[]),...(job.detailNotes?.length?["From the product details image:",...job.detailNotes]:[]),job.usage?.totalTokenCount?"AI: "+job.usage.totalTokenCount.toLocaleString("en-US")+" tokens":""].filter(Boolean).join("\n");
   $("suggestions").hidden=!$("suggestions").textContent;
 }
 function counts(){tagChips.draw();$("titleCount").textContent=$("title").value.length+"/140";$("tagCount").textContent=$("tags").value.split("\n").filter(x=>x.trim()).length+"/13"}

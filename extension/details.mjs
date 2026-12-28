@@ -11,12 +11,12 @@ export async function refuseDetails(files,hash){
 }
 // "1,299.50", "1,25,000" and "1,20" as numbers.
 const toNumber=t=>Number(/^\d{1,3}(?:,\d{2,3})*,\d{3}(?:\.\d+)?$/.test(t)?t.replaceAll(",",""):t.replace(",","."));
-const numbers=text=>(String(text).match(/\d+(?:[.,]\d+)*|[.,]\d+/g)||[]).map(toNumber);
+export const numbers=text=>(String(text).match(/\d+(?:[.,]\d+)*|[.,]\d+/g)||[]).map(toNumber);
 // Claims that matter to a buyer, with the ways a sheet writes them.
 const CLAIMS=[[/\b(?:lab|laboratory|cvd|hpht)\b/i,/\blab|lgd|cvd|hpht/i],[/\b(?:natural|mined|genuine|earth)\b/i,/\bnat\b|natural|mined|genuine|earth/i],[/\bsolid\b/i,/solid/i],[/\b(?:plated|filled|vermeil)\b/i,/plate|fill|vermeil/i],
   [/\bsterling\b/i,/sterling|925/i],[/\bplatinum\b/i,/platin|\bpt|\bplat\b/i],[/\bigi\b/i,/igi/i],[/\bgia\b/i,/gia/i],[/\bcertifi\w*/i,/cert|igi|gia|sgl/i],[/\byellow gold\b/i,/yellow|yg\b|\by\b/i],[/\bwhite gold\b/i,/white|wg\b|\bw\b/i],[/\brose gold\b/i,/rose|pink|rg\b|\br\b/i]];
 // Tells whether the text of the image supports a value. The model returns both, so a guessed number has no counterpart.
-function supports(text){
+export function supports(text){
   const known=numbers(text);
   // "18K" needs a purity in the text. Another 18, such as "18 mm", does not prove it.
   const purity=value=>[...String(value).matchAll(/(\d{1,2})\s*(?:k|kt|karat)\b/gi)].every(([,n])=>RegExp("(?<![\\d.,])"+Number(n)+"\\s*(?:k|(?:ct|carat)\\.?\\s*(?:(?:yellow|white|rose)\\s*)?gold)","i").test(text));

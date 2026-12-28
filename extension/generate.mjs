@@ -1,6 +1,6 @@
 // AI generation of a whole listing or one part of it.
 import * as db from "./store.mjs";
-import {DEFAULT_SHIPPING_NOTE,addUsage,generate,generatePart} from "./ai.mjs";
+import {addUsage,generate,generatePart} from "./ai.mjs";
 import {recordError} from "./errors.mjs";
 import {applyAltTexts} from "./photos.mjs";
 import {$,el,notice,showGeneration,state,viewing} from "./ui.mjs";
@@ -12,7 +12,7 @@ import {retryEligible} from "./drafts.mjs";
 let acted=false;
 for(const type of ["pointerdown","keydown"])window.addEventListener(type,()=>{acted=true},true);
 $("generationOpen").onclick=()=>openJob($("generation").dataset.job);
-const aiSettings=details=>({mode:state.mode,key:state.key,model:state.model,photoDetail:state.photoDetail,consent:state.consent,details,shippingNote:state.saleDefaults.shippingNote??DEFAULT_SHIPPING_NOTE});
+const aiSettings=details=>({mode:state.mode,key:state.key,model:state.model,photoDetail:state.photoDetail,consent:state.consent,details,shippingNote:state.saleDefaults.shippingLines});
 // During a folder queue one product is generated at a time, so a single request is served next.
 export async function generateNow(job){
   if(!state.queue)return run(job);
@@ -31,7 +31,7 @@ export async function run(job,quiet=false){
     if(viewing(job.id))await openJob(job.id);else if(!$("home").hidden)refresh();
     window.dispatchEvent(new Event("era-queue"));
     const made=await generate(job.product,aiSettings(job.details),ctrl.signal);
-    await db.update(job.id,s=>{if(s.etsyDetails)s.etsyDetails.confirm=false;applyAltTexts(s.product.images,job.product.images,made.altTexts);Object.assign(s,{result:made.result,usage:made.usage,generationMode:state.mode,error:"",status:"review"})});
+    await db.update(job.id,s=>{if(s.etsyDetails)s.etsyDetails.confirm=false;applyAltTexts(s.product.images,job.product.images,made.altTexts);Object.assign(s,{result:made.result,descriptionNotes:made.notes||[],usage:made.usage,generationMode:state.mode,error:"",status:"review"})});
   }catch(e){
     failure=e.name==="AbortError"?"Generation timed out. Retry when ready.":String(e.message).slice(0,400);
     await db.update(job.id,s=>{s.status="error";s.error=failure}).catch(()=>{});
@@ -58,13 +58,14 @@ async function newPart(part,button){
     await flushReview();const here=viewing(j.id);
     const saved=await db.update(j.id,s=>{
       if(made.usage)s.usage=addUsage(s.usage,made.usage);
+      if(made.notes)s.descriptionNotes=made.notes;
       if(here||!s.result)return;
       s.result[part]=made.value;if(s.etsyDetails)s.etsyDetails.confirm=false;if(["simulated","prepared"].includes(s.status))s.status="review";
     });
     if(!saved)return;
     if(!here){showGeneration(j.product.sku+": the new "+part+(part==="tags"?" are":" is")+" ready.",j.id);return}
     const before=shown(),undo=el("button","Undo","secondary small undo");undo.type="button";undo.onclick=()=>{show(before);undo.remove()};
-    state.job.usage=saved.usage;showNotes(state.job);button.parentElement.querySelectorAll('.undo[data-part="'+part+'"]').forEach(n=>n.remove());undo.dataset.part=part;button.after(undo);
+    state.job.usage=saved.usage;state.job.descriptionNotes=saved.descriptionNotes;showNotes(state.job);button.parentElement.querySelectorAll('.undo[data-part="'+part+'"]').forEach(n=>n.remove());undo.dataset.part=part;button.after(undo);
     show(made.value);
   }catch(e){throw e.name==="AbortError"?Error("Gemini did not answer in time. Try again."):e}
   finally{clearTimeout(timer);state.writing=false;button.textContent="New "+part;if(state.job)lockReview(state.job)}
