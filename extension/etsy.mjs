@@ -37,7 +37,7 @@ export function backendUrl(input){
 // Uploads and backups carry photos and may take minutes. Only reads are repeated: a repeated write could act twice.
 export async function localApi(key,path,body,origin="http://127.0.0.1:8765",wait=ms=>new Promise(r=>setTimeout(r,ms))){
   if(!/^\/[a-z0-9/-]+$/i.test(path)||path.startsWith("//"))throw Error("Invalid backend route");
-  const read=body===undefined,seconds=/^\/(drafts(\/\w+\/retry)?|backups(\/.*)?)$/.test(path)?300:90;
+  const read=body===undefined,seconds=/^\/(drafts(\/\w+\/retry)?|cleanup|backups(\/.*)?)$/.test(path)?300:90;
   for(let attempt=0;;attempt++){
     const again=read&&attempt<1;let resp;
     try{resp=await fetch(backendUrl(origin)+path,{redirect:"error",cache:"no-store",signal:AbortSignal.timeout(seconds*1000),method:read?"GET":"POST",headers:{"X-Studio-Key":key,"Content-Type":"application/json"},...(read?{}:{body:JSON.stringify(body)})})}
@@ -60,6 +60,8 @@ export function livePayload(job,live){
   if(!["i_did","collective"].includes(live.who_made)||!whenMadeOptions.slice(1).some(x=>x[0]===live.when_made))throw Error("Complete who-made and when-made fields.");
   if(!Number.isFinite(Number(d.price))||Number(d.price)<=0||!/^\d+$/.test(String(d.quantity))||Number(d.quantity)<1||Number(d.quantity)>999)throw Error("Enter verified price and quantity (1-999); demo values cannot be used.");
   const optional=Object.fromEntries(["return_policy_id","shop_section_id"].filter(k=>/^[1-9]\d*$/.test(String(live[k]??""))).map(k=>[k,live[k]]));
+  for(const k of ["gpsr_manufacturer","gpsr_responsible"])if(/^(seller|[1-9]\d*)$/.test(live[k]||""))optional[k]=live[k];
+  if(live.gpsr_safety_warnings?.trim())optional.gpsr_safety_warnings=live.gpsr_safety_warnings.trim();
   const category=categoryConflict(p,r),conflicts=[...(category?[category.message+" Correct it or confirm the category."]:[]),...sourceConflicts(p,r)];if(conflicts.length)throw Error(conflicts.join(" | "));
   return {sku:p.sku,category:p.category,title:r.title,description:r.description,tags:r.tags,materials:p.materials||"",price:d.price,quantity:d.quantity,taxonomy_id:live.taxonomy_id,shipping_profile_id:live.shipping_profile_id,readiness_state_id:live.readiness_state_id,who_made:live.who_made,when_made:live.when_made,...optional,confirm:true};
 }

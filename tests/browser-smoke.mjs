@@ -99,5 +99,15 @@ try{
  await evaljs(`[...document.querySelectorAll("#jobs button")].find(b=>b.textContent==="Delete").click()`);
  await sleep(500);
  if(!await evaljs(`(async()=>{let {list}=await import('./store.mjs');return (await list()).length===0&&!document.querySelector("#jobs .job")})()`))throw Error("Delete failed");
+ // Folder queue: two folders and a template become two products without a click in between.
+ await evaljs(`(async()=>{
+  const {state}=await import("./ui.mjs"),el=id=>document.getElementById(id);
+  state.templates=[{name:"Rings",preset:{category:"Rings",name:"Gold ring",facts:"Solid 14K gold",materials:"Gold",price:"80",quantity:"2",dimensions:"",variants:"",etsy:{}}}];
+  document.querySelector('nav [data-page="bulk"]').click();
+  const c=new OffscreenCanvas(40,40);c.getContext("2d").fillRect(0,0,40,40);const blob=await c.convertToBlob(),files=["Q-1","Q-2"].map(sku=>Object.defineProperty(new File([blob],"a.png",{type:"image/png"}),"webkitRelativePath",{value:"All/"+sku+"/a.png"}));
+  Object.defineProperty(el("folder"),"files",{value:files,configurable:true});el("folder").onchange();
+  await new Promise(r=>setTimeout(r,300));el("bulkTemplate").value="Rings";el("bulkTemplate").onchange();await new Promise(r=>setTimeout(r,300));el("bulkStart").click()})()`);
+ for(let i=0;i<40;i++){if(await evaljs(`import("./store.mjs").then(m=>m.summaries()).then(r=>r.length===2&&r.every(j=>j.status==="review"))`))break;await sleep(150)}
+ if(!await evaljs(`import("./store.mjs").then(m=>m.list()).then(r=>r.length===2&&r.every(j=>j.status==="review"&&j.details.price==="80"&&j.product.images[0].kind==="render"&&!j.etsyJob)&&!document.getElementById("bulk").hidden&&document.getElementById("queueBox").hidden)`))throw Error("Folder queue failed");
  console.log("Browser smoke passed");
 }finally{socket?.close();proc.kill();await sleep(300);/* isolated temporary browser profile intentionally not recursively deleted */}

@@ -1,12 +1,13 @@
 {
   "manifest_version": 3,
   "name": "ERA Listing Studio \u2014 Side Panel",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "ERA listing studio with local simulator and official Etsy draft-only API integration.",
   "minimum_chrome_version": "116",
   "permissions": [
     "sidePanel",
     "storage",
+    "unlimitedStorage",
     "identity"
   ],
   "host_permissions": [
@@ -16,7 +17,19 @@
   "background": {
     "service_worker": "background.js"
   },
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
   "action": {
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png",
+      "48": "icons/48.png",
+      "128": "icons/128.png"
+    },
     "default_title": "Open ERA Listing Studio"
   },
   "side_panel": {

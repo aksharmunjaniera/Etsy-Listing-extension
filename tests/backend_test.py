@@ -1,4 +1,5 @@
 import gzip, base64, unittest, tempfile, shutil, sys, pathlib, importlib.util, io, urllib.error, urllib.parse
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"backend"))
 from unittest.mock import patch
 class DraftTest(unittest.TestCase):
     def test_draft_only(self):

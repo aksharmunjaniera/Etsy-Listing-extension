@@ -12,6 +12,8 @@ export const policyNames=(rows=[])=>rows.filter(r=>r.return_policy_id!=null).map
   return [String(r.return_policy_id),allowed?allowed[0].toUpperCase()+allowed.slice(1)+(r.return_deadline?" within "+r.return_deadline+" days":""):"No returns or exchanges"];
 });
 export const sectionNames=(rows=[])=>rows.filter(r=>r.shop_section_id!=null).map(r=>[String(r.shop_section_id),r.title||"Section "+r.shop_section_id]);
+// Records for EU product safety. The shop itself can take both roles.
+export const operatorNames=(rows=[])=>[["seller","My shop"],...rows.filter(r=>r.economic_operator_id!=null).map(r=>[String(r.economic_operator_id),r.operator_name+(r.country_iso?" ("+r.country_iso+")":"")])];
 // Path parts of an Etsy category, so "Jewelry / Rings / Bands" belongs to Rings but not to Earrings.
 const parts=label=>label.toLowerCase().split(" / ");
 const belongs=(label,category)=>parts(label).some(p=>p===category.toLowerCase()||p===categoryInfo(category).also);

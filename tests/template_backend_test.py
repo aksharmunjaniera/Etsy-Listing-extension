@@ -1,4 +1,5 @@
-import unittest,tempfile,shutil,pathlib,importlib.util,base64
+import unittest,tempfile,shutil,pathlib,importlib.util,base64,sys
+sys.path.insert(0,str(pathlib.Path(__file__).resolve().parents[1]/"backend"))
 from unittest.mock import patch
 class TemplateTest(unittest.TestCase):
  def test_template_draft(self):
@@ -78,6 +79,7 @@ class TemplateTest(unittest.TestCase):
     def no_properties(path):
      if path=="seller-taxonomy/nodes/1681/properties?supports_attributes=true":return {"results":[]}
      return response(path)
+    m.CATEGORY_CACHE.clear()
     with patch.object(m,"get",side_effect=no_properties):
      gap=m.submit({**p,"sku":"TEST-GAP-7CT-14K-YG"});m.process(gap["id"])
      record=m.row(gap["id"]);self.assertEqual(record["status"],"created");self.assertEqual(record["progress"],"Draft saved; attribute review needed");self.assertEqual(str(record["listing_id"]),"45")
