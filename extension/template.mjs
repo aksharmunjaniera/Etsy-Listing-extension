@@ -1,3 +1,4 @@
+import {categoryInfo} from "./categories.mjs";
 export const REFERENCE_ID="4646882900";
 export const METALS=["14K Yellow Gold","14K Rose Gold","14K White Gold","18K Yellow Gold","18K Rose Gold","18K White Gold"];
 export function materialRows(sku,p14,p18,qty){
@@ -8,13 +9,12 @@ export function materialRows(sku,p14,p18,qty){
   return METALS.map((m,i)=>base+"-"+m.slice(0,3)+"-"+["YG","RG","WG"][i%3]+" | "+m+" | "+Number(i<3?p14:p18)+" | "+qty).join("\n");
 }
 export function standardDescription(value,category){
- const headings={Bracelets:"Bracelet Details",Rings:"Ring Details",Earrings:"Earring Details",Necklaces:"Necklace Details",Pendants:"Pendant Details",Other:"Product Details"};
- const heading=headings[category]||headings.Other;
- return String(value||"").replace(/\r\n/g,"\n").replace(/([.!?])\s+(?:product|bracelet|ring|earring|necklace|pendant) details[ \t]*:?/gi,"$1\n\n"+heading).split("\n").map(line=>{
+ const heading=categoryInfo(category).heading;
+ return String(value||"").replace(/\r\n/g,"\n").replace(/([.!?])\s+(?:product|bracelet|bangle|ring|earring|necklace|pendant|chain) details[ \t]*:?/gi,"$1\n\n"+heading).split("\n").map(line=>{
    const plain=line.replace(/^\s*#{1,6}\s*/,"").replace(/\*\*([^*]+)\*\*/g,"$1").trim();
-   if(/^(?:product|bracelet|ring|earring|necklace|pendant) details\s*:?$/i.test(plain))return heading;
+   if(/^(?:product|bracelet|bangle|ring|earring|necklace|pendant|chain) details\s*:?$/i.test(plain))return heading;
    return plain.replace(/^(?:[-*]|\d+\.)\s+/,"• ");
- }).join("\n").replace(/\n+((?:Bracelet|Ring|Earring|Necklace|Pendant|Product) Details)\n/g,"\n\n$1\n").replace(/\n{3,}/g,"\n\n").trim();
+ }).join("\n").replace(/\n+((?:Bracelet|Bangle|Ring|Earring|Necklace|Pendant|Chain|Product) Details)\n/g,"\n\n$1\n").replace(/\n{3,}/g,"\n\n").trim();
 }
 export function parseLengths(str){
  const options=String(str||"").split(",").map(x=>x.trim()).filter(Boolean);

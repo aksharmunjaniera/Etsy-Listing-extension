@@ -238,10 +238,14 @@ def apply_reference(p):
         if p.get("category")!="Bracelets" or str(ref["taxonomy_id"])!=str(p["taxonomy_id"]):raise ValueError("Reference attributes require the exact matching bracelet category")
         if not ref["attributes"]:return
         p["_attributes"]=select_attributes(p,ref["attributes"])
+JEWELRY_CATEGORIES=("Rings","Earrings","Bracelets","Bangles","Necklaces","Pendants","Chains")
+# Which qualified measurements ("chain length") describe the listed item itself.
+DIMENSION_WORDS={"Rings":{"band","ring"},"Earrings":{"drop","earring","hoop"},"Bracelets":{"bracelet"},"Bangles":{"bangle","bracelet"},"Necklaces":{"necklace","chain"},"Pendants":{"pendant"},"Chains":{"chain"}}
+OTHER_PARTS=set().union(*DIMENSION_WORDS.values())
 ATTRIBUTE_NAMES={
     357:("materials","material"),743:("gold solidity","gold type"),744:("gold purity","gold karat","gold carat","gold fineness"),
     308:("gemstone","gemstone type","stone type"),186:("adjustable","adjustability"),745:("stone source","gemstone source","diamond source"),
-    55:("bracelet length","length"),68:("bracelet width","width"),359:("closure","clasp","closure type"),358:("jewellery style","jewelry style"),3:("occasion",),342:("recipient","recipient type")
+    55:("bracelet length","necklace length","chain length","length"),68:("bracelet width","band width","chain width","width"),359:("closure","clasp","closure type"),358:("jewellery style","jewelry style"),3:("occasion",),342:("recipient","recipient type")
 }
 def norm(x):
     return " ".join(re.sub(r"[^a-z0-9]+"," ",str(x).casefold()).split())
@@ -260,7 +264,7 @@ def attribute_choices(p):
     evidence=" ".join(c for c in clauses if not re.search(r"\b(?:not|fake|imitation|simulated|plated|filled|vermeil)\b",c))
     dims=[str(x).lower() for x in p.get("dimensions",[])]
     options=" ".join(str(r["values"][dims.index("material")]) for r in p.get("variants",[]) if "material" in dims and len(r.get("values",[]))>dims.index("material")).lower()
-    metal=options if options and re.search(r"\bgold\b",options) else evidence
+    metal=options if options and re.search(r"\b(?:gold|silver|platinum)\b",options) else evidence
     choices={}
     def add(pid,*values):choices.setdefault(pid,set()).update(norm(v) for v in values)
     if re.search(r"\bgold\b",metal):
@@ -269,6 +273,12 @@ def attribute_choices(p):
             if re.search(r"\b"+color+r"\s+gold\b",metal):add(357,color+" gold")
         for purity in ("9k","10k","14k","18k","22k","24k"):
             if re.search(r"\b"+purity[:-1]+r"\s*(?:k|kt|karat)\b",metal):add(744,purity)
+    if re.search(r"\bsterling\s+silver\b|\b925\s+silver\b",metal):add(357,"Silver","Sterling silver")
+    if re.search(r"\bplatinum\b",metal):add(357,"Platinum")
+    for stone in ("sapphire","ruby","emerald","moissanite","pearl","amethyst","aquamarine","topaz","opal","garnet"):
+        if re.search(r"\b"+stone+r"s?\b(?![ -]*(?:cut|shape))",evidence):add(308,stone.title())
+    for clasp in ("lobster","spring ring","toggle"):
+        if re.search(r"\b"+clasp+r"\s+clasp\b",evidence):add(359,clasp.title())
     if re.search(r"\bsolid\s+(?:(?:\d+\s*k\s+)?(?:yellow|rose|white)\s+|\d+\s*k\s+)?gold\b",evidence):add(743,"Solid gold")
     if re.search(r"\bdiamonds?\b",evidence):add(308,"Diamond")
     if re.search(r"\blab[ -](?:grown|created)\s+diamonds?\b",evidence) and not re.search(r"\bnatural\s+diamonds?\b",evidence):add(745,"Lab grown")
@@ -281,7 +291,10 @@ def attribute_choices(p):
         if m and len(m[1].strip())<=35 and not re.search(r"\b(?:not|no|unknown)\b",m[1]):add(key,m[1].strip())
     # Numeric dimensions are explicit only. Do not infer sizes from photos.
     for key,label in ((55,"length"),(68,"width")):
-        matches=re.findall(r"\b(?:bracelet\s+)?"+label+r"\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(inches|inch|in|cm|centimetres|centimeters|mm|millimetres|millimeters|\")",facts)
+        category=p.get("category") or "Bracelets";own=DIMENSION_WORDS.get(category,set())
+        found=re.findall(r"(?:\b([a-z]+)[ \t]+)?\b"+label+r"\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(inches|inch|in|cm|centimetres|centimeters|mm|millimetres|millimeters|\")",facts)
+        # A pendant's unqualified length is ambiguous next to a chain, so it must be named.
+        matches=[(n,unit) for part,n,unit in found if (part in own or (part not in OTHER_PARTS and category!="Pendants"))]
         if key==55 and len(p.get("length_options",[]))==1 and not matches:
             matches=re.findall(r"^(\d+(?:\.\d+)?)\s*(inches|inch|in|cm|mm|\")$",str(p["length_options"][0]).strip().lower())
         if len(matches)==1:
@@ -304,15 +317,25 @@ def select_attributes(p,properties):
         pairs=[(vid,v) for vid,v in zip(prop.get("value_ids") or [],prop.get("values") or []) if value_key(key,v) in names]
         if pairs:out.append({**prop,"value_ids":[x[0] for x in pairs],"values":[x[1] for x in pairs]})
     return out
-def taxonomy_attributes(p):
+def category_properties(taxonomy_id):
+    if not str(taxonomy_id).isdigit():raise ValueError("Choose an Etsy category first")
+    raw=get("seller-taxonomy/nodes/"+str(taxonomy_id)+"/properties?supports_attributes=true").get("results",[])
+    if not isinstance(raw,list):raise ValueError("Unexpected Etsy category-property response")
+    return raw
+def attribute_preview(p):
+    """Read-only: what a draft would set, and which variation properties the category offers."""
+    q={k:p.get(k) or d for k,d in (("taxonomy_id",""),("category",""),("materials",""),("source_facts",""),("dimensions",[]),("variants",[]),("length_options",[]))}
+    raw=category_properties(q["taxonomy_id"])
+    matched=taxonomy_attributes(q,raw)
+    return {"matched":[{"name":x["property_name"],"values":x["values"]} for x in matched],"gaps":q.get("_attribute_gaps",[]),"variation_properties":[{"name":x.get("display_name") or x.get("name"),"scales":[s.get("display_name") or s.get("name") for s in x.get("scales") or []][:6]} for x in raw if x.get("supports_variations")]}
+def taxonomy_attributes(p,raw=None):
     wanted=attribute_choices(p)
     if not wanted:
         p["_attribute_gaps"]=["No verified structured attribute facts were supplied"]
         return []
-    try:
-        raw=get("seller-taxonomy/nodes/"+str(p["taxonomy_id"])+"/properties?supports_attributes=true").get("results",[])
-    except Exception as e:raise ValueError("Could not load Etsy category attributes before draft creation: "+str(e)) from None
-    if not isinstance(raw,list):raise ValueError("Unexpected Etsy category-property response")
+    if raw is None:
+        try:raw=category_properties(p["taxonomy_id"])
+        except Exception as e:raise ValueError("Could not load Etsy category attributes before draft creation: "+str(e)) from None
     props=[]
     for q in raw:
         key=logical_property(q)
@@ -494,7 +517,7 @@ def preflight(p):
     else:
         node,path=match
         if node.get("children"):issues.append("Choose a specific leaf category, not "+ " / ".join(path))
-        if p.get("category") in ("Rings","Earrings","Bracelets","Necklaces","Pendants") and not any("jewelry" in x.lower() or "jewellery" in x.lower() for x in path):issues.append("Choose a Jewelry category for this product")
+        if p.get("category") in JEWELRY_CATEGORIES and not any("jewelry" in x.lower() or "jewellery" in x.lower() for x in path):issues.append("Choose a Jewelry category for this product")
     shipping=get("shops/"+shop+"/shipping-profiles")
     if not any(str(r.get("shipping_profile_id"))==str(p["shipping_profile_id"]) for r in shipping.get("results",[])):issues.append("Shipping profile not found in connected shop")
     processing=get("shops/"+shop+"/readiness-state-definitions")
@@ -566,7 +589,7 @@ def process(id):
         # Do not allow client-provided internal payload keys to bypass shop-bound reference reads.
         p={k:v for k,v in p.items() if not k.startswith("_")}
         apply_reference(p)
-        if p.get("auto_attributes") and p.get("category")=="Bracelets":
+        if p.get("auto_attributes") and p.get("category") in JEWELRY_CATEGORIES:
             edit(id,progress="Matching verified Etsy category attributes")
             p["_attributes"]=taxonomy_attributes(p)
         edit(id,progress="Creating Etsy draft",request=json.dumps({**p,"images":stored["images"],**({"video":stored["video"]} if stored.get("video") else {})}));started=True
@@ -597,7 +620,7 @@ def process(id):
             questions=get("listings/"+lid+"/personalization").get("personalization_questions",[])
             if not any(q.get("question_text")=="Bracelet Length" and q.get("required") and [o.get("label") for o in q.get("options",[])]==lengths(p) for q in questions):raise ValueError("Bracelet length verification mismatch")
         if p.get("_attribute_gaps"):
-            edit(id,status="uncertain",progress="Draft saved; attribute review needed",error="Etsy taxonomy did not expose verified values: "+"; ".join(p["_attribute_gaps"])[:850]+". Existing draft retained; do not retry creation.")
+            edit(id,status="created",progress="Draft saved; attribute review needed",error="Etsy taxonomy did not expose verified values: "+"; ".join(p["_attribute_gaps"])[:850]+". Existing draft retained; do not retry creation.")
         else:edit(id,status="created",progress="Verified Etsy draft",error="")
     except Exception as e:
         phase=row(id)["progress"]
@@ -698,6 +721,7 @@ class H(BaseHTTPRequestHandler):
             if method=="GET" and path=="/taxonomy":return self.out(200,get("seller-taxonomy/nodes"))
             if method=="GET" and path=="/shipping":return self.out(200,get("shops/"+shopid()+"/shipping-profiles"))
             if method=="GET" and path=="/processing":return self.out(200,get("shops/"+shopid()+"/readiness-state-definitions"))
+            if method=="POST" and path=="/attributes/preview":return self.out(200,attribute_preview(p))
             if method=="POST" and path=="/drafts":return self.out(201,submit(p))
             if method=="POST" and re.fullmatch(r"/drafts/[a-f0-9]{24}/retry",path):return self.out(200,retry_rejected(path.split("/")[2],p))
             if method=="GET" and re.fullmatch(r"/drafts/[a-f0-9]{24}/diagnostics",path):return self.out(200,diagnostics(path.split("/")[2]))

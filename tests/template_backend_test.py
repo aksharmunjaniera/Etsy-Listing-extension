@@ -75,7 +75,7 @@ class TemplateTest(unittest.TestCase):
      return response(path)
     with patch.object(m,"get",side_effect=no_properties):
      gap=m.submit({**p,"sku":"TEST-GAP-7CT-14K-YG"});m.process(gap["id"])
-     record=m.row(gap["id"]);self.assertEqual(record["status"],"uncertain");self.assertEqual(str(record["listing_id"]),"45")
+     record=m.row(gap["id"]);self.assertEqual(record["status"],"created");self.assertEqual(record["progress"],"Draft saved; attribute review needed");self.assertEqual(str(record["listing_id"]),"45")
      self.assertIn("attribute review needed",record["progress"])
      self.assertTrue(m.diagnostics(gap["id"])["unmapped_attributes"])
      with self.assertRaises(ValueError):m.retry_rejected(gap["id"],{**p,"confirmed_no_draft":True})

@@ -80,6 +80,14 @@ try{
    return row(0).textContent.includes("Primary · b.png")&&row(0).querySelector("select").value==="original"&&!document.getElementById("autoMediaOrder").checked})()`))throw Error("Photo drop, primary and genuine controls failed");
  if(!await evaljs(`(async()=>{let {resizePhoto}=await import('./photos.mjs');const canvas=new OffscreenCanvas(4000,2000);canvas.getContext("2d").fillRect(0,0,10,10);const out=await resizePhoto(new File([await canvas.convertToBlob()],"big.png",{type:"image/png"}),8*1024*1024),bm=await createImageBitmap(out);return out.name==="big.jpg"&&out.type==="image/jpeg"&&bm.width===3000&&bm.height===1500})()`))throw Error("Photo resize failed");
  if(!await evaljs(`(()=>{const s=document.getElementById("liveShippingName"),t=document.getElementById("newTaxonomyName");return s&&!s.hidden&&document.getElementById("liveShipping").hidden&&[...s.options].some(o=>o.text==="Ship A")&&t.selectedOptions[0].text==="Jewelry / Rings"&&document.getElementById("newTaxonomy").value==="1"})()`))throw Error("Etsy names were not shown");
+ await evaljs(`(async()=>{let {list,put}=await import('./store.mjs');const j=(await list())[0];delete j.etsyJob;j.status="review";await put(j)})()`);
+ await evaljs(`document.querySelector('nav [data-page="home"]').click()`);await sleep(400);
+ await evaljs(`document.querySelector("#jobs button").click()`);await sleep(500);
+ if(!await evaljs(`(()=>{window.confirm=()=>true;const el=id=>document.getElementById(id),chip=(box,text)=>[...el(box).children].find(b=>b.textContent===text).click();
+   chip("metalChips","Sterling Silver");chip("sizeChips","US 6");chip("sizeChips","US 7");
+   const price=el("metalPrices").querySelector("input");price.value="80";price.dispatchEvent(new Event("input"));
+   el("builderQuantity").value="4";el("buildVariants").click();
+   return el("dimensions").value==="Material, Ring size"&&el("variants").value.split("\\n").length===2&&el("price").value==="80"&&!el("reviewMaterialTemplate").checked})()`))throw Error("Variation builder failed");
  await evaljs(`(()=>{window.confirm=()=>true;document.querySelector('nav [data-page="home"]').click()})()`);
  await sleep(400);
  await evaljs(`[...document.querySelectorAll("#jobs button")].find(b=>b.textContent==="Delete").click()`);

@@ -1,8 +1,9 @@
+import {sameFamily} from "./categories.mjs";
 export const whenMadeOptions=[["","Select when made"],["made_to_order","Made to Order"],["2020_2026","2020–2026"],["2010_2019","2010–2019"]];
-function categoryOf(text){const x=String(text||"").toLowerCase();if(/\b(earrings?|hoops?)\b/.test(x))return "Earrings";if(/\bbracelets?\b/.test(x))return "Bracelets";if(/\brings?\b/.test(x))return "Rings";if(/\bnecklaces?\b/.test(x))return "Necklaces";if(/\bpendants?\b/.test(x))return "Pendants";return ""}
+function categoryOf(text){const x=String(text||"").toLowerCase();if(/\b(earrings?|hoops?)\b/.test(x))return "Earrings";if(/\bbangles?\b/.test(x))return "Bangles";if(/\bbracelets?\b/.test(x))return "Bracelets";if(/\brings?\b/.test(x))return "Rings";if(/\bnecklaces?\b/.test(x))return "Necklaces";if(/\bpendants?\b/.test(x))return "Pendants";if(/\bchains?\b/.test(x))return "Chains";return ""}
 export function sourceConflicts(product,result={}){
   const issues=[],base=product.category,source=categoryOf(product.name),suggested=categoryOf(result.categorySuggestion),title=categoryOf(result.title);
-  for(const [field,value] of [["Product name",source],["AI category suggestion",suggested],["Listing title",title]])if(value&&base!=="Other"&&value!==base&&!(["Necklaces","Pendants"].includes(value)&&["Necklaces","Pendants"].includes(base)))issues.push(field+" indicates "+value+" but selected product category is "+base+". Correct the source and regenerate.");
+  for(const [field,value] of [["Product name",source],["AI category suggestion",suggested],["Listing title",title]])if(value&&base!=="Other"&&!sameFamily(value,base))issues.push(field+" indicates "+value+" but selected product category is "+base+". Correct the source and regenerate.");
   const carat=text=>String(text||"").match(/(?:^|[^\d.])(\d+(?:\.\d+)?)\s*(?:ctw|ct)(?![a-z])/i)?.[1];
   const skuCt=carat(product.sku);
   let total=String(result.description||"").match(/(?:total (?:carat weight|diamond weight)|total weight)\s*[:–-]?\s*(\d+(?:\.\d+)?)\s*(?:ctw|ct)\b/i)?.[1];

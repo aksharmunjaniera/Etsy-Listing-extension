@@ -1,6 +1,7 @@
+import {categoryNames} from "./categories.mjs";
 export const kinds=[["original","Genuine unedited photograph"],["render","CAD render"],["edited","Edited product photograph"],["generated","AI lifestyle image"],["packaging","Packaging photograph"]];
 export const accepted=new Set(["image/jpeg","image/png","image/webp"]);
-export const allowedCategories=["Rings","Earrings","Bracelets","Necklaces","Pendants","Other"];
+export const allowedCategories=categoryNames;
 export const modes=["mock","gemini"];
 const trim=x=>String(x??"").trim();
 const issue=(field,message)=>({field,message});
