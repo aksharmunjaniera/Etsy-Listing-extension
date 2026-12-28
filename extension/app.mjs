@@ -4,6 +4,7 @@ import {parseVariants} from "./logic.mjs";
 import {localApi,backendUrl,livePayload,encodeImages,whenMadeOptions,sourceConflicts} from "./etsy.mjs";
 import * as db from "./store.mjs";
 import {generate} from "./ai.mjs";
+import {preparePhotos,moveItem} from "./photos.mjs";
 import {buildPreset,applyVariantSku,mergeTemplates} from "./presets.mjs";
 import {recordError,loadErrors,clearErrorHistory} from "./errors.mjs";
 const $=id=>document.getElementById(id),el=(tag,text,cls)=>{let n=document.createElement(tag);if(text!==undefined&&text!==null)n.textContent=text;if(cls)n.className=cls;return n};
@@ -76,29 +77,43 @@ async function refresh(){
   }catch(e){notice(e.message,true)}
 }
 $("refresh").onclick=refresh;$("search").oninput=refresh;
+function photosChanged(images,target){
+  // A hand-made order or classification must not be undone, and a review must be confirmed again.
+  if(target.id==="photoList")$("autoMediaOrder").checked=false;else $("liveReviewConfirm").checked=false;
+  photoList(images,target,true);updateErrorBar();
+}
 function photoList(images,target,editable){
   for(const n of target.querySelectorAll("img"))URL.revokeObjectURL(n.src);target.replaceChildren();
   for(let i=0;i<images.length;i++){
     const im=images[i],row=el("div",null,"photo"),picture=el("img"),detail=el("div");
-    picture.src=URL.createObjectURL(im.blob);picture.alt=im.name;detail.append(el("span",im.name));
+    picture.src=URL.createObjectURL(im.blob);picture.alt=im.name;picture.draggable=false;detail.append(el("span",(i===0?"Primary · ":"")+im.name));
     if(editable){
-      const select=el("select");
+      const genuine=el("button",im.kind==="original"?"✓ Genuine photo":"Mark as genuine photo","secondary small genuine");
+      genuine.type="button";genuine.title="Only for a real, unedited photograph of this product";genuine.setAttribute("aria-pressed",String(im.kind==="original"));
+      genuine.onclick=()=>{im.kind=im.kind==="original"?"render":"original";photosChanged(images,target)};
+      const select=el("select");select.setAttribute("aria-label","Photo type");
       for(const [v,l] of kinds){let opt=el("option",l);opt.value=v;select.append(opt)}
-      select.value=im.kind;select.onchange=()=>{im.kind=select.value;updateErrorBar()};detail.append(select);
-      const actions=el("div",null,"photo-actions"),up=el("button","↑","secondary"),del=el("button","Remove","secondary");
-      up.type=del.type="button";up.disabled=i===0;up.title="Move image earlier";up.onclick=()=>{[images[i-1],images[i]]=[images[i],images[i-1]];photoList(images,target,true);updateErrorBar()};
-      del.onclick=()=>{images.splice(i,1);photoList(images,target,true);updateErrorBar()};actions.append(up,del);row.append(picture,detail,actions)
+      select.value=im.kind;select.onchange=()=>{im.kind=select.value;photosChanged(images,target)};detail.append(genuine,select);
+      const actions=el("div",null,"photo-actions"),first=el("button","★","secondary"),up=el("button","↑","secondary"),del=el("button","Remove","secondary");
+      first.type=up.type=del.type="button";first.disabled=up.disabled=i===0;first.title="Make primary photo";first.setAttribute("aria-label","Make primary photo");up.title="Move image earlier";
+      first.onclick=()=>{moveItem(images,i,0);photosChanged(images,target)};
+      up.onclick=()=>{moveItem(images,i,i-1);photosChanged(images,target)};
+      del.onclick=()=>{images.splice(i,1);photoList(images,target,true);updateErrorBar()};actions.append(first,up,del);row.append(picture,detail,actions);
+      row.draggable=true;
+      row.ondragstart=e=>{e.dataTransfer.setData("text/era-photo",target.id+":"+i);e.dataTransfer.effectAllowed="move"};
+      row.ondragover=e=>{if(e.dataTransfer.types.includes("text/era-photo"))e.preventDefault()};
+      row.ondrop=e=>{const [from,index]=e.dataTransfer.getData("text/era-photo").split(":");if(from!==target.id)return;e.preventDefault();moveItem(images,Number(index),i);photosChanged(images,target)};
     }else{detail.append(el("small",kinds.find(x=>x[0]===im.kind)?.[1]||im.kind));row.append(picture,detail)}
     target.append(row)
   }
 }
+const resizedNote=n=>n?n+" large photo(s) resized. ":"";
 async function addFiles(files,replace=false){
   const selected=[...files].filter(f=>accepted.has(f.type));
   if(!selected.length)throw Error("Choose supported image files.");
-  const merged=replace?[]:[...state.images];
-  if(merged.length+selected.length>20||merged.reduce((a,b)=>a+b.blob.size,0)+selected.reduce((a,b)=>a+b.size,0)>30*1024*1024)throw Error("20 photos and 30 MB maximum per product.");
-  for(const f of selected){if(f.size>8*1024*1024||!f.size)throw Error(f.name+" is too large or empty.");let bm=await createImageBitmap(f);bm.close();merged.push({name:f.name,mime:f.type,blob:f,kind:"render"})}
-  state.images=merged;photoList(state.images,$("photoList"),true);updateErrorBar()
+  const {images,resized}=await preparePhotos(selected,replace?[]:state.images);
+  state.images=images;photoList(state.images,$("photoList"),true);updateErrorBar();
+  if(resized)notice(resizedNote(resized));
 }
 $("photos").onchange=async()=>{try{await addFiles($("photos").files)}catch(e){notice(e.message,true)}finally{$("photos").value=""}};
 $("folder").onchange=()=>{
@@ -276,7 +291,22 @@ function defaultsFor(category){const d=state.etsyDefaults;return {taxonomy_id:d.
 function readEtsyReview(){return {taxonomy_id:$("liveTaxonomy").value,shipping_profile_id:$("liveShipping").value,readiness_state_id:$("liveProcessing").value,who_made:$("liveWho").value,when_made:$("liveWhen").value.trim(),confirm:$("liveReviewConfirm").checked}}
 function retryEligible(job){return !!job&&!job.listing_id&&(job.status==="blocked"||(job.status==="uncertain"&&job.progress==="Failed at: Creating Etsy draft"&&job.error?.includes("Etsy HTTP 400")))}
 function updateRetryButton(j){$("copyDiagnostics").hidden=!j.etsyJob;$("retryActual").hidden=!retryEligible(j.etsyJob);$("retryActual").disabled=!retryEligible(j.etsyJob)}
-$("reviewAddPhotos").onchange=async()=>{try{let j=state.job;if(!j||j.etsyJob&&!retryEligible(j.etsyJob))throw Error("Cannot change photos for completed or uncertain partial Etsy jobs.");let files=[...$("reviewAddPhotos").files].filter(f=>accepted.has(f.type));if(!files.length)throw Error("Choose supported photos.");let merged=[...j.product.images];if(merged.length+files.length>20||merged.reduce((n,i)=>n+i.blob.size,0)+files.reduce((n,f)=>n+f.size,0)>30*1024*1024)throw Error("Maximum 20 photos / 30 MB.");for(const f of files){if(!f.size||f.size>8*1024*1024)throw Error("Invalid image size.");let bm=await createImageBitmap(f);bm.close();merged.push({name:f.name,mime:f.type,blob:f,kind:"render"})}j.product.images=merged;photoList(merged,$("reviewPhotos"),true);$("liveReviewConfirm").checked=false;updateErrorBar(true);notice("Photos added. Classify each accurately and regenerate source.")}catch(e){notice(e.message,true)}finally{$("reviewAddPhotos").value=""}};
+async function addReviewPhotos(chosen){
+  const j=state.job;if(!j||j.etsyJob&&!retryEligible(j.etsyJob))throw Error("Cannot change photos for completed or uncertain partial Etsy jobs.");
+  const files=[...chosen].filter(f=>accepted.has(f.type));if(!files.length)throw Error("Choose supported photos.");
+  const {images,resized}=await preparePhotos(files,j.product.images);
+  j.product.images=images;photoList(images,$("reviewPhotos"),true);$("liveReviewConfirm").checked=false;updateErrorBar(true);
+  notice(resizedNote(resized)+"Photos added. Classify each accurately and regenerate source.");
+}
+$("reviewAddPhotos").onchange=async()=>{try{await addReviewPhotos($("reviewAddPhotos").files)}catch(e){notice(e.message,true)}finally{$("reviewAddPhotos").value=""}};
+// Files dropped outside a photo area must not replace the panel with the image.
+for(const type of ["dragover","drop"])window.addEventListener(type,e=>{if(e.dataTransfer?.types.includes("Files"))e.preventDefault()});
+for(const [id,add] of [["photoDrop",addFiles],["reviewDrop",addReviewPhotos]]){
+  const zone=$(id);
+  zone.ondragover=e=>{if(!e.dataTransfer.types.includes("Files"))return;e.preventDefault();zone.classList.add("dragging")};
+  zone.ondragleave=e=>{if(!zone.contains(e.relatedTarget))zone.classList.remove("dragging")};
+  zone.ondrop=async e=>{zone.classList.remove("dragging");if(!e.dataTransfer.files.length)return;e.preventDefault();try{await add(e.dataTransfer.files)}catch(err){notice(err.message,true)}};
+}
 $("correctSource").onclick=async()=>{try{if(state.busy)return;let j=state.job;if(!j||j.etsyJob&&!retryEligible(j.etsyJob))throw Error("Cannot correct this externally written listing.");j.product={...j.product,name:$("editProductName").value.trim(),category:$("editProductCategory").value,facts:$("editProductFacts").value.trim(),materials:$("editProductMaterials").value.trim()};validateProduct(j.product);j.etsyDetails={...defaultsFor(j.product.category),confirm:false};j.details=reviewValues().details;j.details.confirm=false;await db.put(j);await run(j,false)}catch(e){notice(e.message,true)}};
 $("copyDiagnostics").onclick=async()=>{try{if(!state.job?.etsyJob)throw Error("No Etsy job recorded.");let info=await api("/drafts/"+state.job.etsyJob.id+"/diagnostics");await navigator.clipboard.writeText(JSON.stringify(info,null,2));notice("Copied read-only Etsy request diagnostics. No API keys included.")}catch(e){notice(e.message,true)}};
 function fillEtsyReview(j){let d=j.etsyDetails||defaultsFor(j.product.category);for(const [key,id] of Object.entries({taxonomy_id:"liveTaxonomy",shipping_profile_id:"liveShipping",readiness_state_id:"liveProcessing",who_made:"liveWho",when_made:"liveWhen"}))$(id).value=d[key]||"";$("liveReviewConfirm").checked=!!d.confirm;$("createEtsy").disabled=!j.result||!!j.etsyJob;updateRetryButton(j);$("etsyProgress").hidden=!j.etsyJob;if(j.etsyJob)renderJob(j.etsyJob,$("etsyProgress"));if(j.etsyJob&&state.backendKey)refreshActual(j).catch(e=>notice(e.message,true))}
