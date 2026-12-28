@@ -1,6 +1,27 @@
 // Photo intake and ordering. Large photos are resized, never classified as genuine automatically.
 const MB=1024*1024;
 export const MAX_PHOTOS=20,MAX_PHOTO=8*MB,MAX_TOTAL=30*MB;
+// Alt text: what the seller or the AI wrote, otherwise a plain text from the product name and the photo type.
+export const MAX_ALT=250;
+const cleanAlt=text=>String(text||"").replace(/\s+/g," ").trim().slice(0,MAX_ALT);
+export function altText(product,image){
+  if(cleanAlt(image.alt))return cleanAlt(image.alt);
+  const file=String(image.name||"").toLowerCase(),colour=/(yellow|white|rose)[ _-]*gold/.exec(file)?.[1];
+  let text=String(product.name||"").trim();
+  if(colour&&!text.toLowerCase().includes(colour))text+=" in "+colour+" gold";
+  if(image.kind==="packaging")text="Packaging of "+text;
+  else if(/\bfaq|frequently.asked/.test(file))text="Questions and answers about "+text;
+  return cleanAlt(text);
+}
+// New AI texts replace earlier AI texts, never the seller's own words. The photos may have changed meanwhile.
+export function applyAltTexts(images,sent,altTexts=[]){
+  sent.slice(0,altTexts.length).forEach((photo,i)=>{
+    const image=images.find(x=>x.name===photo.name&&x.blob?.size===photo.blob?.size);
+    if(!image||image.alt&&image.altBy!=="ai")return;
+    if(altTexts[i])Object.assign(image,{alt:altTexts[i],altBy:"ai"});else{delete image.alt;delete image.altBy}
+  });
+  return images;
+}
 export function moveItem(list,from,to){
   if(from===to||![from,to].every(n=>Number.isInteger(n)&&n>=0&&n<list.length))return list;
   list.splice(to,0,...list.splice(from,1));return list;

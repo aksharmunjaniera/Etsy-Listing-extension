@@ -215,6 +215,7 @@ def raw_image(im):
     valid={"image/jpeg":raw[:3]==b"\xff\xd8\xff","image/png":raw[:8]==b"\x89PNG\r\n\x1a\n","image/webp":raw[:4]==b"RIFF" and raw[8:12]==b"WEBP"}
     if not valid.get(m) or not 1<=len(raw)<=8*1024*1024:raise ValueError("Invalid photo type or size")
     if im.get("kind") not in {"original","render","edited","generated","packaging"}:raise ValueError("Missing photo classification")
+    if not isinstance(im.get("alt","") or "",str) or len(im.get("alt") or "")>500:raise ValueError("Photo alt text must be at most 500 characters")
     return raw
 REFERENCE_ID="4646882900"
 def listing_properties(lid):
@@ -231,9 +232,9 @@ def apply_shop_choices(p):
         if not value:continue
         if any(str(r.get(key))==str(value) for r in get("shops/"+shopid()+"/"+path).get("results",[])):p["_"+key]=int(value)
         elif p.get(key):raise ValueError(label+" not found in connected shop. Choose it again under Etsy draft settings.")
-JEWELRY_CATEGORIES=("Rings","Earrings","Bracelets","Bangles","Necklaces","Pendants","Chains")
+JEWELRY_CATEGORIES=("Rings","Earrings","Bracelets","Anklets","Bangles","Necklaces","Pendants","Chains","Sets")
 # Which qualified measurements ("chain length") describe the listed item itself.
-DIMENSION_WORDS={"Rings":{"band","ring"},"Earrings":{"drop","earring","hoop"},"Bracelets":{"bracelet"},"Bangles":{"bangle","bracelet"},"Necklaces":{"necklace","chain"},"Pendants":{"pendant"},"Chains":{"chain"}}
+DIMENSION_WORDS={"Rings":{"band","ring"},"Earrings":{"drop","earring","hoop"},"Bracelets":{"bracelet"},"Anklets":{"anklet"},"Bangles":{"bangle","bracelet"},"Necklaces":{"necklace","chain"},"Pendants":{"pendant"},"Chains":{"chain"}}
 OTHER_PARTS=set().union(*DIMENSION_WORDS.values())
 ATTRIBUTE_NAMES={
     357:("materials","material"),743:("gold solidity","gold type"),744:("gold purity","gold karat","gold carat","gold fineness"),
@@ -327,8 +328,8 @@ def attribute_choices(p):
     for key,label in ((55,"length"),(68,"width")):
         category=p.get("category") or "Bracelets";own=DIMENSION_WORDS.get(category,set())
         found=re.findall(r"(?:\b([a-z]+)[ \t]+)?\b"+label+r"\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(inches|inch|in|cm|centimetres|centimeters|mm|millimetres|millimeters|\")",facts)
-        # A pendant's unqualified length is ambiguous next to a chain, so it must be named.
-        matches=[(n,unit) for part,n,unit in found if (part in own or (part not in OTHER_PARTS and category!="Pendants"))]
+        # The unqualified length of a pendant or a set could belong to several parts, so it must be named.
+        matches=[(n,unit) for part,n,unit in found if (part in own or (part not in OTHER_PARTS and category not in ("Pendants","Sets")))]
         if key==55 and len(p.get("length_options",[]))==1 and not matches:
             matches=re.findall(r"^(\d+(?:\.\d+)?)\s*(inches|inch|in|cm|mm|\")$",str(p["length_options"][0]).strip().lower())
         if len(matches)==1:
@@ -591,7 +592,8 @@ def create(p):
     return form(BASE+"shops/"+shopid()+"/listings","POST",create_body(p),auth())
 def image_write(lid,im,rank):
     check_draft(lid);raw=raw_image(im);boundary=secrets.token_hex(20);suffix={"image/jpeg":".jpg","image/png":".png","image/webp":".webp"}[im["mime"]]
-    b=("--"+boundary+'\r\nContent-Disposition: form-data; name="rank"\r\n\r\n'+str(rank)+"\r\n--"+boundary+'\r\nContent-Disposition: form-data; name="image"; filename="product'+suffix+'"\r\nContent-Type: '+im["mime"]+"\r\n\r\n").encode()+raw+("\r\n--"+boundary+"--\r\n").encode()
+    alt=" ".join(str(im.get("alt") or "").split())
+    b=("--"+boundary+'\r\nContent-Disposition: form-data; name="rank"\r\n\r\n'+str(rank)+"\r\n--"+boundary+("\r\nContent-Disposition: form-data; name=\"alt_text\"\r\n\r\n"+alt+"\r\n--"+boundary if alt else "")+'\r\nContent-Disposition: form-data; name="image"; filename="product'+suffix+'"\r\nContent-Type: '+im["mime"]+"\r\n\r\n").encode()+raw+("\r\n--"+boundary+"--\r\n").encode()
     return request(BASE+"shops/"+shopid()+"/listings/"+str(lid)+"/images","POST",b,{**auth(),"Content-Type":"multipart/form-data; boundary="+boundary})
 def row(id):
     with db() as c:r=c.execute("SELECT id,sku,status,listing_id,error,progress,created FROM drafts WHERE id=?",(id,)).fetchone()

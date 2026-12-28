@@ -29,3 +29,13 @@ hr{border:0;border-top:1px solid var(--border);margin:14px 0}
 .map-row strong{grid-column:1/-1}
 .map-row label{margin:6px 0 0;min-width:0}
 @media(min-width:760px){.map-row{grid-template-columns:110px 1fr 1fr;align-items:center}.map-row strong{grid-column:auto}}
+.tag-head{margin-top:14px}
+.tag{display:inline-flex;align-items:center;border:1px solid var(--border);border-radius:14px;background:#fff;max-width:100%}
+.tag button{background:none;color:var(--ink);padding:4px 0 4px 10px;font-size:13px;font-weight:500;text-align:left;overflow-wrap:anywhere;min-width:0}
+.tag button+button{padding:4px 9px 4px 6px;color:var(--muted)}
+.tag small{font-size:12px;color:var(--muted)}
+.tag.editing{border-color:var(--plum);background:#f3eaf2}
+.tag.bad{border-color:#a02c41}
+.tag.bad small,.counter.over{color:#a02c41;font-weight:700}
+.photo input{font-size:12px;padding:5px;margin-top:5px}
+.undo{margin-left:4px}

@@ -4,7 +4,8 @@ import {readFileSync} from "node:fs";
 import {categoryNames,sameFamily} from "../extension/categories.mjs";
 import {buildVariants} from "../extension/variants.mjs";
 import {parseVariants,productIssues} from "../extension/logic.mjs";
-import {sourceConflicts} from "../extension/etsy.mjs";
+import {categoryConflict} from "../extension/etsy.mjs";
+import {suggestMatch} from "../extension/etsynames.mjs";
 import {standardDescription} from "../extension/template.mjs";
 test("every category is accepted by the panel and the backend",()=>{
   const server=readFileSync(new URL("../backend/server.py",import.meta.url),"utf8");
@@ -15,13 +16,34 @@ test("every category is accepted by the panel and the backend",()=>{
   assert.equal(standardDescription("Chain Details:\n- Length: 18 in","Chains"),"Chain Details\n• Length: 18 in");
 });
 test("related categories do not conflict",()=>{
-  const check=(category,name)=>sourceConflicts({category,name,sku:"A",images:[]}).length;
+  const check=(category,name)=>categoryConflict({category,name,sku:"A",images:[]})?1:0;
   assert.equal(check("Bangles","Gold bangle bracelet"),0);
   assert.equal(check("Chains","Cuban chain necklace"),0);
   assert.equal(check("Pendants","Heart pendant with chain"),0);
   assert.equal(check("Bracelets","Chain bracelet"),0);
   assert.equal(check("Rings","Gold bangle"),1);
   assert.equal(sameFamily("Rings","Chains"),false);
+  assert.equal(check("Sets","Ring and earrings set"),0);
+  assert.equal(check("Rings","Ring and earrings set"),0);
+  assert.equal(check("Necklaces","Necklace with spring ring clasp"),0);
+  assert.equal(check("Earrings","Pave drops with jump rings"),0);
+  assert.equal(check("Anklets","Gold ankle bracelet"),0);
+  assert.equal(check("Rings","Gold anklet"),1);
+});
+test("a confirmed category stays confirmed until the words or the category change",()=>{
+  const product={category:"Rings",name:"Bracelet style band",sku:"A",images:[]},first=categoryConflict(product);
+  assert.equal(first.key,"Rings:Bracelets");
+  const confirmed={...product,categoryChecked:first.key};
+  assert.equal(categoryConflict(confirmed),null);
+  assert.ok(categoryConflict(confirmed,{title:"Gold Necklace"}));
+  assert.ok(categoryConflict({...confirmed,category:"Earrings"}));
+});
+test("sets and anklets have their own heading and Etsy match",()=>{
+  assert.equal(standardDescription("Text. Set Details:\n- Pieces: 2","Sets"),"Text.\n\nSet Details\n• Pieces: 2");
+  assert.equal(standardDescription("Anklet details\n- Length: 9 in","Anklets"),"Anklet Details\n• Length: 9 in");
+  const leaves=[["1","Jewelry / Jewelry Sets"],["2","Jewelry / Body Jewelry / Anklets"],["3","Craft / Sets"]];
+  assert.equal(suggestMatch("Sets",leaves).taxonomy_id,"1");
+  assert.equal(suggestMatch("Anklets",leaves).taxonomy_id,"2");
 });
 test("variant builder writes rows the parser accepts",()=>{
   const built=buildVariants({sku:"ERA-9",metals:["14K Yellow Gold","Sterling Silver"],sizes:["US 6","US 6.5"],prices:{"14K Yellow Gold":"500","Sterling Silver":"90"},extras:{"US 6.5":"10"},quantity:"3",sizeName:"Ring size"});
