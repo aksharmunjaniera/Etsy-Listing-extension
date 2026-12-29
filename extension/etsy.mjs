@@ -54,7 +54,7 @@ export async function localApi(key,path,body,origin="http://127.0.0.1:8765",wait
 }
 export function livePayload(job,live){
   const d=job.details||{},p=job.product,r=job.result;
-  if(!live.confirm||!p.images.some(i=>i.kind==="original"))throw Error("Tick the final confirmation and mark at least one genuine photo first.");
+  if(!live.confirm||!p.images.some(i=>i.kind==="original"))throw Error("Tick the final confirmation and mark at least one real photo first.");
   const missing=["taxonomy_id","shipping_profile_id","readiness_state_id"].filter(k=>!/^\d+$/.test(String(live[k]))||Number(live[k])<1);
   if(missing.length)throw Error("Choose these Etsy settings first: "+missing.map(k=>({taxonomy_id:"Etsy category",shipping_profile_id:"shipping profile",readiness_state_id:"processing profile"})[k]).join(", ")+".");
   if(!["i_did","collective"].includes(live.who_made)||!whenMadeOptions.slice(1).some(x=>x[0]===live.when_made))throw Error("Choose who made it and when it was made.");

@@ -9,7 +9,7 @@ import {goTo} from "./errorbar.mjs";
 import {refresh} from "./home.mjs";
 import {flushReview,reviewValues,sourceChanged} from "./reviewstate.mjs";
 import {lockReview,openJob,showNotes} from "./review.mjs";
-import {retryEligible} from "./drafts.mjs";
+import {wasSent} from "./drafts.mjs";
 // Generation runs in the background. "acted" tells whether the user moved on to something else meanwhile.
 let acted=false;
 for(const type of ["pointerdown","keydown"])window.addEventListener(type,()=>{acted=true},true);
@@ -50,7 +50,7 @@ async function newPart(part,button){
   const j=state.job,shown=()=>part==="tags"?$("tags").value.split("\n").map(x=>x.trim()).filter(Boolean):$(part).value;
   if(state.writing)throw Error("Wait until the current text is written.");
   if(!j?.result)throw Error("Write the listing first.");
-  if(state.submitting||j.etsyJob&&!retryEligible(j.etsyJob))throw Error("This listing was already sent to Etsy.");
+  if(state.submitting||wasSent(j))throw Error("This listing was already sent to Etsy.");
   if(sourceChanged(j.product))throw Error("You changed the product details. Click Save details and write new text instead.");
   const show=value=>{$(part).value=[].concat(value).join("\n");$("liveReviewConfirm").checked=false;$(part).dispatchEvent(new Event("input",{bubbles:true}))};
   state.writing=true;if(state.job)lockReview(state.job);button.textContent="Writing…";

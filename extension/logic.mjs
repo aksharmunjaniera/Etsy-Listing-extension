@@ -1,5 +1,5 @@
 import {categoryNames} from "./categories.mjs";
-export const kinds=[["original","Genuine unedited photograph"],["render","CAD render"],["edited","Edited product photograph"],["generated","AI lifestyle image"],["packaging","Packaging photograph"]];
+export const kinds=[["original","Real photo, unedited"],["render","CAD render"],["edited","Edited product photograph"],["generated","AI lifestyle image"],["packaging","Packaging photograph"]];
 export const accepted=new Set(["image/jpeg","image/png","image/webp"]);
 export const allowedCategories=categoryNames;
 export const modes=["mock","gemini"];

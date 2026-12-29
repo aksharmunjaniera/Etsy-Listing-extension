@@ -7,6 +7,7 @@ import {explain} from "./messages.mjs";
 import {$,currentPage,el,notice,state} from "./ui.mjs";
 import {aiSettings} from "./generate.mjs";
 import {aiProblem} from "./queue.mjs";
+import {page} from "./pages.mjs";
 import {actualStatus,api} from "./shop.mjs";
 // rows: listings as loaded. texts: new text per listing ID with status ready, error (not written), failed (not sent) or updated.
 let shop="",rows=[],loaded={},facts=new Map(),shown=50,running="",stopping=false;
@@ -80,7 +81,7 @@ function showRows(){
 }
 function showBar(){
   const list=visible(),chosen=list.filter(r=>picked.has(r.id)).length,write=toWrite().length,apply=toApply(),retry=apply.filter(r=>texts.get(r.id).status==="failed").length,ready=rows.filter(r=>picked.has(r.id)&&viewsOf(r).review).length;
-  $("listTools").hidden=$("listAction").hidden=!rows.length;$("listHistory").hidden=!shop;
+  $("listTools").hidden=!rows.length;$("listAction").hidden=!rows.length&&!running;$("listHistory").hidden=!shop;
   $("listAll").checked=!!chosen&&chosen===list.length;$("listAll").indeterminate=!!chosen&&chosen<list.length;$("listAllText").textContent="Select all "+list.length+(picked.size?" · "+picked.size+" selected":"");
   $("listApprove").hidden=!ready;$("listApprove").textContent="Approve "+ready+" selected";
   $("listWrite").textContent=write?"Write "+plural(write,"description"):"Write descriptions";$("listApply").textContent=!apply.length?"Update in Etsy":retry===apply.length?"Retry "+plural(retry,"failed update"):"Update "+plural(apply.length,"listing")+" in Etsy";
@@ -135,6 +136,17 @@ $("listLoad").onclick=()=>task("load",async()=>{
   try{await loadPages(pick==="all"?listingStates.map(x=>x[0]):[pick])}finally{$("listProgress").hidden=true}
   if(!rows.length)notice("Etsy has no listings with this status.");
 }).catch(e=>notice(e.message,true));
+// From Review: shows one listing. Its group is loaded from Etsy only when the listing is not known here yet.
+export function openListing(id){
+  page("listings");
+  return task("load",async()=>{
+    const known=()=>rows.some(r=>r.id===id);
+    try{await connected();for(const name of ["draft",...listingStates.map(x=>x[0]).filter(x=>x!=="draft")]){if(known()||stopping)break;await loadPages([name])}}
+    finally{$("listProgress").hidden=true}
+    if(!known())throw Error(stopping?"Loading was stopped.":"This listing was not found in your shop. It may have been deleted in Etsy.");
+    $("listSearch").value=id;$("listShow").value="all";open.add(id);
+  }).catch(e=>notice(e.message,true));
+}
 // Writing
 async function connected(){
   await actualStatus();const id=String(state.etsyStatus.shop.shop_id);

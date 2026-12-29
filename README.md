@@ -20,8 +20,8 @@ The Gemini key and the server key are kept until Chrome closes. With **Remember 
 
 1. **New:** add the **product photos**. If you have a spec sheet, tag or screenshot of the product, add it as the **product details image**: Gemini reads SKU, name, category, metal, weights, sizes and price from it and fills the form. Check what was filled in, and complete the rest. A template is optional. Tick metals and sizes, and enter one price per gold purity. **Fill from photos and notes** suggests entries, and you accept each one.
 2. **Write listing:** Gemini receives the product details and up to three resized photos. Without a Gemini key the panel is in demo mode and writes sample text; a note on the page says so.
-3. **Review:** read the text and work through the open points that the bar at the bottom names. Mark at least one genuine, unedited photo. Title, description and tags can each be written again on their own.
-4. **Create Etsy Draft:** the server checks the category, profiles, return policy and section in your shop, creates the draft, adds photos, video, variations and attributes, and compares the result with your data. Points that Etsy has no matching value for are listed for you to complete there.
+3. **Review:** read the text and work through the open points that the bar at the bottom names. Notes under **Please check** lead to the field they are about. Switch on **Real photo of this product** for at least one real, unedited photo; the photo type and the alt text are under **More**. Title, description and tags can each be written again on their own.
+4. **Create Etsy Draft:** the button shows how many things are left and leads to the next one. The last step is your confirmation, which appears in the bar at the bottom. The server checks the category, profiles, return policy and section in your shop, creates the draft, adds photos, video, variations and attributes, and compares the result with your data. Points that Etsy has no matching value for are listed for you to complete there. After that the listing is read-only here: use **Open in Etsy** to edit the draft, or **Update description** to write a new description for it.
 
 Templates and **Duplicate** keep category, facts, prices and settings. They never copy SKU, photos, photo types or confirmations. One template per category can be the default.
 
@@ -69,7 +69,7 @@ The program writes the shop standards itself, so they read the same in every lis
 | `14K`, `18K`, `Platinum`, … | Price of a metal that the template offers. |
 
 4. Problems are shown below each folder before anything starts. **Write listings** then saves the ticked products and writes their listings one after another. You can keep working or stop. Waiting products stay in the list when the panel is closed, and **Continue** resumes them. Three failures in a row stop the queue.
-5. Open the first product and use **Next to review**. A photo is never marked as genuine automatically, and no draft is created without your confirmation.
+5. Open the first product and use **Next to review**. A photo is never marked as real automatically, and no draft is created without your confirmation.
 
 ## Update descriptions of existing listings
 
@@ -96,7 +96,8 @@ Settings, Etsy, **EU product safety** stores the manufacturer, the EU responsibl
 - **Etsy rejected the draft:** correct the named setting, make sure that Etsy has no draft for the product, then click **Retry rejected draft**.
 - **You deleted a draft in Etsy:** click **I deleted the draft in Etsy**. The server frees the SKU only when Etsy no longer has the listing.
 - **Error messages** say what to do and often have a button that leads to the right place. The original text is under **Technical details**. Settings, **Help** lists the recent problems.
-- **Copy report for support** under Advanced tools contains no keys or photos.
+- **Copy report for support** in the Etsy draft section of a sent product contains no keys or photos.
+- **Manual export:** Settings, Help has a switch that shows the tools for copying or exporting a listing, the local draft test and the notes for manual export. Etsy drafts do not need them.
 
 One SKU can have only one draft job. This does not detect listings that were created outside this tool.
 

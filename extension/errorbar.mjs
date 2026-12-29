@@ -8,7 +8,7 @@ import {page} from "./pages.mjs";
 import {reviewValues,showTodo,sourceChanged,sourceFields} from "./reviewstate.mjs";
 import {openJob} from "./review.mjs";
 import {syncNames} from "./shop.mjs";
-import {retryEligible} from "./drafts.mjs";
+import {wasSent} from "./drafts.mjs";
 const pageNames={home:"Products",new:"New listing",review:"Review",bulk:"Bulk",listings:"Update",settings:"Settings",generation:"Writing",simulator:"Local test"};
 export function fieldTarget(field,section){
   return section==="new"?($("create").elements.namedItem(field)||$(field)):field==="photos"?$("reviewPhotos"):field==="tags"?$("tagInput"):$(sourceFields[field])||$(field)||$("sourceFacts");
@@ -29,7 +29,7 @@ export function showFailure(error){
 // Buttons in error messages lead to the place that solves the problem.
 window.addEventListener("era-go",e=>{page(e.detail.page);goTo($(e.detail.field))});
 export function updateErrorBar(){
-  syncNames();const section=currentPage(),sent=section==="review"&&!!state.job?.etsyJob&&!retryEligible(state.job.etsyJob);let issues=[];
+  syncNames();const section=currentPage(),sent=section==="review"&&wasSent(state.job);let issues=[];
   document.querySelectorAll("[aria-invalid=true]").forEach(n=>n.removeAttribute("aria-invalid"));
   // A form that was never submitted is not wrong yet.
   if(section==="new"&&state.tried){

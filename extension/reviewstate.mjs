@@ -5,7 +5,7 @@ import {count} from "./messages.mjs";
 import {$,notice,showSaveState,state,statusClass} from "./ui.mjs";
 import {fieldTarget,goTo} from "./errorbar.mjs";
 import {etsyFields,readEtsyReview} from "./shop.mjs";
-import {retryEligible} from "./drafts.mjs";
+import {retryEligible,running,wasSent} from "./drafts.mjs";
 export function reviewValues(){
   const r={...state.job?.result,title:$("title").value,description:$("description").value,tags:$("tags").value.split("\n").map(x=>x.trim()).filter(Boolean)};
   const details=Object.fromEntries(detailsFields.map(f=>[f,$(f).value.trim()]));details.sharedQuantity=$("sharedQuantity").checked;details.lengthOptions=$("reviewLengthLabel").hidden?"":$("reviewLengths").value.trim();
@@ -39,7 +39,7 @@ export function flushReview(){
   return saving;
 }
 window.addEventListener("pagehide",flushReview);document.addEventListener("visibilitychange",()=>{if(document.hidden)flushReview()});
-export function showStatus(j){$("reviewStatus").textContent=statusLabels[j.status]||j.status;$("reviewStatus").className="pill "+statusClass(j.status);$("reviewHint").textContent=hint(j)}
+export function showStatus(j){$("reviewStatus").textContent=running(j.etsyJob)?"Creating the draft":statusLabels[j.status]||j.status;$("reviewStatus").className="pill "+statusClass(j.status);$("reviewHint").textContent=hint(j)}
 // What the seller does next with the Etsy draft. It changes as soon as the state of the draft changes.
 function hint(j){
   if(retryEligible(j.etsyJob))return "Etsy did not create this draft. Correct the settings, then click Retry rejected draft.";
@@ -53,7 +53,7 @@ const needed={taxonomy_id:"Choose the Etsy category.",shipping_profile_id:"Choos
 function reviewTodo(){
   const j=state.job;if(!j?.result)return [];
   const out=[...state.reviewIssues],d=readEtsyReview();
-  if(!j.product.images.some(i=>i.kind==="original"))out.push({field:"photos",message:"Mark at least one genuine photo."});
+  if(!j.product.images.some(i=>i.kind==="original"))out.push({field:"photos",message:"Mark at least one real photo."});
   if(!(Number($("price").value)>0))out.push({field:"price",message:"Enter the price."});
   if(!(Number($("quantity").value)>0))out.push({field:"quantity",message:"Enter the quantity."});
   for(const [key,message] of Object.entries(needed))if(!d[key])out.push({field:etsyFields[key],message});
@@ -63,13 +63,19 @@ function reviewTodo(){
 const reviewCards={reviewDrop:()=>count(state.job.product.images.length,"photo"),contentCard:()=>"Ready",saleCard:()=>{const n=$("variants").value.split("\n").filter(x=>x.trim()).length;return n?count(n,"variation"):"Ready"},etsyCard:()=>"Ready"};
 // Shows what is left per section and in the fixed bar. Returns the unfinished sections.
 export function showTodo(){
-  const todo=reviewTodo(),locked=!!state.job?.etsyJob&&!retryEligible(state.job.etsyJob),counts={};
+  const j=state.job,todo=reviewTodo(),locked=wasSent(j),counts={},last=todo.length===1&&todo[0].field==="liveReviewConfirm";
   for(const i of todo){const id=fieldTarget(i.field,"review")?.closest(".card")?.id;if(id)counts[id]=(counts[id]||0)+1}
   for(const [id,ready] of Object.entries(reviewCards)){
     const pill=$(id).querySelector("summary .pill"),n=counts[id];pill.hidden=!state.job?.result;if(pill.hidden)continue;
     pill.textContent=n&&!locked?n+" to do":ready();pill.className="pill "+(n&&!locked?"warn":"good");
   }
-  $("reviewTodo").hidden=locked||!todo.length;$("reviewTodo").textContent=todo.length===1?todo[0].message:todo.length+" left. Next: "+todo[0]?.message;
+  // The confirmation is the last step: it appears when nothing else is left. Only then the button looks ready.
+  $("confirmLabel").hidden=locked||!j?.result||!last&&!$("liveReviewConfirm").checked;
+  $("reviewTodo").hidden=locked||!todo.length||last;$("reviewTodo").textContent="Next: "+todo[0]?.message;
+  for(const [id,label] of [["createEtsy","Create Etsy Draft"],["retryActual","Retry rejected draft"]]){
+    const b=$(id),sending=!!j&&state.submitting===j.id;b.className=todo.length&&!sending?"secondary":"primary";
+    b.textContent=sending?"Sending…":todo.length?count(todo.length,"thing")+" left":label;b.disabled=sending||!j?.result||id==="createEtsy"&&!!j.etsyJob;
+  }
   return locked?{}:counts;
 }
 $("reviewTodo").onclick=()=>goTo(fieldTarget(reviewTodo()[0]?.field,"review"));

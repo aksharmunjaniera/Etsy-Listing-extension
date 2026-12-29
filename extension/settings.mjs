@@ -27,6 +27,10 @@ $("saveSettings").onclick=async()=>{try{
 $("key").addEventListener("input",()=>{if($("key").value.trim())$("mode").value="gemini"});
 // Removing the tick deletes the stored copy at once, without Save settings.
 $("keyRemember").onchange=()=>saveGeminiKey(state.key,$("keyRemember").checked).catch(e=>notice(e.message,true));
+// Shown or hidden at once. The tools and the notes keep working either way.
+const showManual=on=>{$("manualTools").checked=!!on;document.body.classList.toggle("manual",!!on)};
+$("manualTools").onchange=()=>{const on=$("manualTools").checked;showManual(on);chrome.storage.local.set({manualTools:on}).catch(e=>notice(e.message,true))};
+chrome.storage.local.get("manualTools").then(s=>showManual(s.manualTools));
 // New listing says when no real text can be written, and what is missing.
 function showMode(){
   const demo=state.mode==="mock",[text,label]=demo?["Demo mode: you get sample text, not a real listing. Add your Gemini key to get real text.","Add Gemini key"]:!state.key?["Your Gemini key is missing, so no text can be written.","Enter Gemini key"]:!state.consent?["Gemini may not read your product details and photos yet.","Allow it in Settings"]:[];

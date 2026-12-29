@@ -32,7 +32,7 @@ export function syncNames(){
       select.dataset.signature=signature;select.replaceChildren(new Option(blank,""),...choices(list,input.value,group,kind).map(([value,label])=>new Option(label,value)));
       select.value=input.value;
     }
-    input.hidden=!!list.length;select.hidden=!list.length;
+    input.hidden=!!list.length;select.hidden=!list.length;select.disabled=input.readOnly;
   }
   // A server that was not updated yet cannot send these fields to Etsy.
   for(const id of ["etsyDefaultEu","liveEu"])$(id).hidden=!state.names.operators;

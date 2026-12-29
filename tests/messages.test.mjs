@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
-import {count,draftText,explain,stepText} from "../extension/messages.mjs";
+import {count,draftText,explain,stepText,noteField} from "../extension/messages.mjs";
 import {statusLabels} from "../extension/logic.mjs";
 const html=readFileSync(new URL("../extension/index.html",import.meta.url),"utf8");
 test("technical errors become plain ones and keep the original",()=>{
@@ -38,4 +38,7 @@ test("steps, states and numbers are words for the seller",()=>{
   assert.match(draftText({status:"created",progress:""}),/complete/);assert.match(draftText({status:"created",error:"Check rank"}),/points are left/);
   assert.deepEqual([count(1,"photo"),count(2,"photo"),count(2,"match","matches")],["1 photo","2 photos","2 matches"]);
   assert.deepEqual(Object.keys(statusLabels).sort(),["error","etsy_created","generating","prepared","queued","review","simulated"]);
+});
+test("a note leads to the field it is about",()=>{
+  assert.deepEqual(["The title is long","Only 9 tags were written","The introduction states a number","Tagged photo"].map(noteField),["title","tags","description","description"]);
 });

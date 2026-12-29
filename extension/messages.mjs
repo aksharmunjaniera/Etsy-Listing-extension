@@ -63,4 +63,6 @@ export function draftText(job){
   if(job.status==="created")return job.error?"The draft is in Etsy. Some points are left for you to check there.":"The draft is in Etsy and complete.";
   return {queued:"Waiting for the server",blocked:"Nothing was created in Etsy"+(step?" ("+step+")":""),uncertain:"Not finished"+(step?" ("+step+")":"")}[job.status]||step||job.status;
 }
+// The Review field that a note about the written text is about.
+export const noteField=text=>/\btags?\b/i.test(text)?"tags":/\btitle\b/i.test(text)?"title":"description";
 export const count=(n,one,many=one+"s")=>n+" "+(n===1?one:many);

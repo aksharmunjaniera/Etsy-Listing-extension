@@ -41,7 +41,7 @@ try{
  await evaljs("document.getElementById('start').click()");
  for(let i=0;i<50;i++){if(await evaljs("!document.getElementById('review').hidden && !document.getElementById('start').disabled"))break;await sleep(150)}
  if(!await evaljs("!document.getElementById('review').hidden && !document.getElementById('liveReviewConfirm').checked && draftPosts.length===0"))throw Error("Generation must stop at review");
- if(!await evaljs(`(()=>{const el=id=>document.getElementById(id);el("createEtsy").click();return draftPosts.length===0&&el("noticeText").textContent==="Mark at least one genuine photo."&&el("reviewDrop").open&&el("contentCard").open&&[...document.querySelectorAll("#review .card")].map(c=>c.id).slice(0,4).join()==="reviewDrop,contentCard,saleCard,etsyCard"})()`))throw Error("An incomplete listing must name the next step and send nothing");
+ if(!await evaljs(`(()=>{const el=id=>document.getElementById(id);el("createEtsy").click();return draftPosts.length===0&&el("noticeText").textContent==="Mark at least one real photo."&&el("reviewDrop").open&&el("contentCard").open&&[...document.querySelectorAll("#review .card")].map(c=>c.id).slice(0,4).join()==="reviewDrop,contentCard,saleCard,etsyCard"})()`))throw Error("An incomplete listing must name the next step and send nothing");
  await evaljs("document.getElementById('simulate').click()");
  let simulator;for(let i=0;i<40;i++){let t=await cdp("Target.getTargets");simulator=t.targetInfos.find(x=>x.url.startsWith("chrome-extension://"+extId+"/simulator.html?job="));if(simulator)break;await sleep(250)}
  if(!simulator)throw Error("Manual local test did not open simulator");
@@ -79,8 +79,8 @@ try{
  for(let i=0;i<20;i++){if(await evaljs("document.querySelectorAll('#photoList img').length")===2)break;await sleep(150)}
  if(!await evaljs(`(()=>{const list=document.getElementById("photoList"),row=n=>list.children[n];
    if(list.children.length!==2||list.querySelector('.genuine[aria-pressed="true"]'))return false;
-   row(1).querySelector('[title="Make primary photo"]').click();row(0).querySelector(".genuine").click();
-   return row(0).textContent.includes("Primary · b.png")&&row(0).querySelector("select").value==="original"&&!document.getElementById("autoMediaOrder").checked})()`))throw Error("Photo drop, primary and genuine controls failed");
+   row(1).querySelector('.first').click();row(0).querySelector(".genuine").click();
+   return row(0).textContent.includes("First photo · b.png")&&row(0).querySelector("select").value==="original"&&!document.getElementById("autoMediaOrder").checked})()`))throw Error("Photo drop, primary and genuine controls failed");
  if(!await evaljs(`(async()=>{let {resizePhoto}=await import('./photos.mjs');const canvas=new OffscreenCanvas(4000,2000);canvas.getContext("2d").fillRect(0,0,10,10);const out=await resizePhoto(new File([await canvas.convertToBlob()],"big.png",{type:"image/png"}),8*1024*1024),bm=await createImageBitmap(out);return out.name==="big.jpg"&&out.type==="image/jpeg"&&bm.width===3000&&bm.height===1500})()`))throw Error("Photo resize failed");
  if(!await evaljs(`(()=>{const s=document.getElementById("liveShippingName"),t=document.getElementById("newTaxonomyName");return s&&!s.hidden&&document.getElementById("liveShipping").hidden&&[...s.options].some(o=>o.text==="Ship A")&&t.selectedOptions[0].text==="Jewelry / Rings"&&document.getElementById("newTaxonomy").value==="1"})()`))throw Error("Etsy names were not shown");
  await evaljs(`(async()=>{let {list,put}=await import('./store.mjs');const j=(await list())[0];delete j.etsyJob;j.status="review";await put(j)})()`);

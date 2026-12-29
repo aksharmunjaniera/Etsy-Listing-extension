@@ -12,7 +12,7 @@ export function tagEditor({list,input,counter,add,source}){
     list.replaceChildren(...all.map((tag,i)=>{
       const chip=document.createElement("span"),edit=document.createElement("button"),size=document.createElement("small"),del=document.createElement("button");
       chip.className="tag"+(tagWrong(tag,i,all)?" bad":"")+(i===editing?" editing":"");
-      edit.type=del.type="button";size.textContent=tag.length;edit.append(tag+" ",size);edit.setAttribute("aria-label","Edit tag "+tag+", "+tag.length+" of 20 characters");
+      edit.type=del.type="button";edit.disabled=del.disabled=source.readOnly;size.textContent=tag.length;edit.append(tag+" ",size);edit.setAttribute("aria-label","Edit tag "+tag+", "+tag.length+" of 20 characters");
       del.textContent="×";del.setAttribute("aria-label","Remove tag "+tag);
       // Without this, leaving the input would redraw the chips before the click arrives.
       edit.onmousedown=del.onmousedown=e=>e.preventDefault();
