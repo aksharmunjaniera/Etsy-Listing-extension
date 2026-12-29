@@ -37,17 +37,39 @@ export async function summaries(){
 }
 // The one unfinished New listing form. A separate database keeps it out of the product list, backups and SKU checks.
 // "fields" and "media" are separate records, so typing does not write the photos again.
-let formDb;
-async function formStore(mode,fn){
-  const db=await(formDb||=new Promise((resolve,reject)=>{
-    const req=indexedDB.open("era-listing-form",1);
-    req.onupgradeneeded=()=>req.result.createObjectStore("form");req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
-  }));
-  return new Promise((resolve,reject)=>{const tx=db.transaction("form",mode),done=fn(tx.objectStore("form"));tx.oncomplete=()=>resolve(done);tx.onabort=tx.onerror=()=>reject(tx.error)});
+function smallStore(name,store){
+  let opened;
+  return async(mode,fn)=>{
+    const db=await(opened||=new Promise((resolve,reject)=>{
+      const req=indexedDB.open(name,1);
+      req.onupgradeneeded=()=>req.result.createObjectStore(store);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+    }));
+    return new Promise((resolve,reject)=>{const tx=db.transaction(store,mode),done=fn(tx.objectStore(store));tx.oncomplete=()=>resolve(done);tx.onabort=tx.onerror=()=>reject(tx.error)});
+  };
 }
+const formStore=smallStore("era-listing-form","form");
 export const saveForm=(fields,media)=>formStore("readwrite",s=>{s.put(fields,"fields");if(media)s.put(media,"media")});
 export const clearForm=()=>formStore("readwrite",s=>{s.clear()});
 export async function loadForm(){
   const [fields,media]=await formStore("readonly",s=>["fields","media"].map(k=>s.get(k)));
   return fields.result?{...fields.result,images:[],video:null,...media.result}:null;
+}
+
+// Listings loaded from Etsy ("list:" + shop) and the new text of each one ("text:" + shop + ":" + listing ID).
+const listingStore=smallStore("era-listing-updates","records");
+export async function loadListings(shop){
+  const [list,texts]=await listingStore("readonly",s=>[s.get("list:"+shop),s.getAll(IDBKeyRange.bound("text:"+shop+":","text:"+shop+":\uffff"))]);
+  return {list:list.result||null,texts:texts.result};
+}
+export const saveListings=(shop,list)=>listingStore("readwrite",s=>{s.put(list,"list:"+shop)});
+export const saveText=(shop,text)=>listingStore("readwrite",s=>{s.put(text,"text:"+shop+":"+text.id)});
+export const removeText=(shop,id)=>listingStore("readwrite",s=>{s.delete("text:"+shop+":"+id)});
+// Facts of the products whose draft was made here, by Etsy listing ID. Photos are not read.
+export async function draftFacts(){
+  const db=await connect(),found=new Map();
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction("jobs","readonly"),request=tx.objectStore("jobs").openCursor();
+    request.onsuccess=()=>{const c=request.result;if(!c)return;const {product:p,etsyJob}=c.value;if(etsyJob?.listing_id)found.set(String(etsyJob.listing_id),{name:p.name,category:p.category,facts:p.facts,materials:p.materials||""});c.continue()};
+    tx.oncomplete=()=>resolve(found);tx.onerror=()=>reject(tx.error);
+  });
 }

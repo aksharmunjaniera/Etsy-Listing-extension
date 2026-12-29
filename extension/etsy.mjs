@@ -3,7 +3,7 @@ import {categoryLabel,sameFamily} from "./categories.mjs";
 export const whenMadeOptions=[["","Select when made"],["made_to_order","Made to Order"],["2020_2026","2020 or later"],["2010_2019","2010–2019"]];
 const words={Earrings:/\b(earrings?|hoops?)\b/,Anklets:/\b(anklets?|ankle (bracelets?|chains?))\b/,Bangles:/\bbangles?\b/,Bracelets:/\bbracelets?\b/,Rings:/\brings?\b/,Necklaces:/\bnecklaces?\b/,Pendants:/\bpendants?\b/,Chains:/\bchains?\b/};
 // Every category a text names. "Spring ring clasp" and "jump ring" are parts, not products.
-function categoriesIn(text){
+export function categoriesIn(text){
   const x=String(text||"").toLowerCase().replace(/\b(?:spring|jump|split|bolt)[ -]rings?\b|\bring[ -]clasps?\b/g," ");
   return Object.keys(words).filter(name=>words[name].test(x));
 }

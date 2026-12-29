@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from era_attributes import JEWELRY_CATEGORIES, ATTRIBUTE_NAMES, norm, logical_property, unclear_stones, attribute_choices, value_key, verify_attributes
 from era_listing import lengths, inventory, inventory_path, verify_inventory, verify_listing, safety_gaps, normalize_materials, title_problem, valid_tag
+from era_updates import STATES, check_text, changed_fields, clean, listing_row, same_text
 ROOT=Path(__file__).resolve().parent
 CLOUD=os.environ.get("ERA_CLOUD")=="1"
 DATA=Path(os.environ.get("RAILWAY_VOLUME_MOUNT_PATH",str(ROOT/"data"))) if CLOUD else ROOT/"data"
@@ -33,6 +34,9 @@ with db() as c:
     c.execute("CREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY,sku TEXT UNIQUE COLLATE NOCASE,status TEXT,request TEXT,listing_id TEXT,error TEXT,progress TEXT,created REAL)")
     c.execute("CREATE TABLE IF NOT EXISTS cloud_backups(id TEXT PRIMARY KEY, sku TEXT UNIQUE COLLATE NOCASE, payload TEXT, updated REAL)")
     c.execute("CREATE TABLE IF NOT EXISTS cloud_settings(id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT)")
+    # Every description replaced in Etsy, with the original for restoring it. "original" is written before Etsy is called.
+    c.execute("CREATE TABLE IF NOT EXISTS description_updates(id INTEGER PRIMARY KEY AUTOINCREMENT,shop_id TEXT,listing_id TEXT,title TEXT,original TEXT,text TEXT,status TEXT,error TEXT,created REAL)")
+    c.execute("UPDATE description_updates SET status='uncertain',error='Server stopped during the update.' WHERE status='writing'")
     c.execute("UPDATE drafts SET status='uncertain',error='Server stopped before the draft was finished. Click Resume draft.',progress='Review manually' WHERE status='writing'")
     # A queued job that already has a listing was waiting to be resumed.
     if CLOUD:c.execute("UPDATE drafts SET status='uncertain',error='Server restarted before the draft was finished. Click Resume draft.',progress='Interrupted' WHERE status='queued' AND listing_id IS NOT NULL")
@@ -131,11 +135,11 @@ def temporary(e):
     """An outage or lost connection. The request may still have reached Etsy."""
     return isinstance(e,(OSError,http.client.HTTPException)) or bool(re.match(r"Etsy HTTP 50[0234]\b",str(e)))
 def retry_wait(e,method,attempt):
-    """Seconds until a safe repeat, or None. 429 was not processed; after an outage only GET and PUT can be repeated without a duplicate."""
+    """Seconds until a safe repeat, or None. 429 was not processed; after an outage only GET, PUT and PATCH can be repeated without a duplicate."""
     if attempt>=2:return None
     if getattr(e,"status",0)==429:
         wait=max(e.retry_after,2**attempt);return wait if wait<=20 else None
-    return 1.5*2**attempt if temporary(e) and method in ("GET","PUT") else None
+    return 1.5*2**attempt if temporary(e) and method in ("GET","PUT","PATCH") else None
 def request(url,method="GET",data=None,headers=None):
     for attempt in range(3):
         try:return request_once(url,method,data,headers)
@@ -622,6 +626,78 @@ def migrate_job(r):
     if p.get("video"):raw_video(p["video"])
     with MEDIA_LOCK,db() as c:c.execute("INSERT INTO drafts VALUES(?,?,?,?,?,?,?,?)",(id,sku,status,json.dumps(media_save(p)),lid,error[:1200],progress[:200],float(r["created"])))
     return {"imported":id}
+# Descriptions of existing listings. This is the only write outside of drafts, and it sends no field but the description.
+PAGE=100
+def listing_page(state,offset):
+    path="shops/"+shopid()+"/listings?state="+STATES[state]+"&limit="+str(PAGE)+"&offset="+str(int(offset))+"&includes="
+    try:data=get(path+"Inventory,Personalization")
+    except EtsyHTTPError as e:
+        if e.status!=400:raise
+        data=get(path+"Inventory")
+    rows=[r for r in data.get("results",[]) if str(r.get("listing_id"))!=REFERENCE_ID]
+    return {"count":int(data.get("count") or 0),"next":int(offset)+PAGE if int(offset)+PAGE<int(data.get("count") or 0) and data.get("results") else None,"results":[listing_row(r) for r in rows]}
+UPDATE_LOCK=threading.Lock()
+def update_row(id):
+    with db() as c:r=c.execute("SELECT id,listing_id,title,original,text,status,error,created FROM description_updates WHERE id=? AND shop_id=?",(id,shopid())).fetchone()
+    if not r:raise ValueError("Description update not found")
+    return dict(r)
+def set_update(id,status,error=""):
+    with db() as c:c.execute("UPDATE description_updates SET status=?,error=? WHERE id=?",(status,error[:500],id))
+def update_history():
+    with db() as c:return [dict(r) for r in c.execute("SELECT id,listing_id,title,status,error,created FROM description_updates WHERE shop_id=? AND status IN ('updated','restored','uncertain') ORDER BY id DESC LIMIT 500",(shopid(),))]
+def own_listing(lid):
+    if not re.fullmatch(r"[1-9]\d{0,18}",str(lid)):raise ValueError("Invalid listing ID")
+    if str(lid)==REFERENCE_ID:raise ValueError("Reference listing is permanently read-only")
+    with db() as c:
+        if c.execute("SELECT 1 FROM drafts WHERE listing_id=? AND status IN ('queued','writing','uncertain')",(str(lid),)).fetchone():raise ValueError("This draft is not finished yet. Open the product and click Resume draft first.")
+    d=get("listings/"+str(lid))
+    if str(d.get("shop_id"))!=shopid():raise ValueError("Write blocked: the listing does not belong to your shop")
+    if d.get("state") not in STATES.values():raise ValueError("Write blocked: the listing status is "+str(d.get("state")))
+    return d
+def write_description(id,before,text,done):
+    """Sends the description alone and checks that Etsy kept it and changed nothing else."""
+    lid=str(before["listing_id"])
+    try:
+        after=form(BASE+"shops/"+shopid()+"/listings/"+lid,"PATCH",{"description":text},auth())
+        if not same_text(after.get("description"),text):after=get("listings/"+lid)
+    except Exception as e:
+        # After a lost answer the text may have arrived. Trying again settles it, because the text is compared first.
+        set_update(id,"uncertain" if temporary(e) else "failed",str(e));raise
+    if not same_text(after.get("description"),text):
+        set_update(id,"uncertain","Etsy returned a different text");raise ValueError("Etsy did not keep the new description. Check the listing in Etsy.")
+    other=changed_fields(before,after)
+    # The answer to an update can be shaped differently, so a difference is only reported after reading the listing again.
+    if other:
+        try:other=changed_fields(before,get("listings/"+lid))
+        except Exception:pass
+    note="Also different in Etsy now: "+", ".join(other)+". The update sent only the description; check the listing." if other else ""
+    set_update(id,done,note)
+    return {"id":id,"listing_id":lid,"status":done,"note":note}
+def update_description(p):
+    if p.get("confirm") is not True:raise ValueError("Approve the description before it is sent to Etsy")
+    text=check_text(p.get("description"));lid=str(p.get("listing_id"))
+    with UPDATE_LOCK:
+        now=own_listing(lid);original=clean(now.get("description"))
+        if same_text(original,text):
+            # An earlier try arrived although its answer was lost.
+            with db() as c:r=c.execute("SELECT id,text FROM description_updates WHERE listing_id=? AND shop_id=? ORDER BY id DESC LIMIT 1",(lid,shopid())).fetchone()
+            known=r["id"] if r and same_text(r["text"],text) else None
+            if known:set_update(known,"updated")
+            return {"id":known,"listing_id":lid,"status":"updated","note":""}
+        if not same_text(original,p.get("expected")):raise ValueError("The description was changed in Etsy after it was loaded, so it was left as it is. Load the listings again.")
+        with db() as c:id=c.execute("INSERT INTO description_updates(shop_id,listing_id,title,original,text,status,error,created) VALUES(?,?,?,?,?,'writing','',?)",(shopid(),lid,clean(now.get("title")),original,text,time.time())).lastrowid
+        return write_description(id,now,text,"updated")
+def restore_description(id):
+    """Puts the stored original back, unless someone changed the text in Etsy meanwhile."""
+    with UPDATE_LOCK:
+        r=update_row(id);now=own_listing(r["listing_id"])
+        if same_text(now.get("description"),r["original"]):
+            set_update(id,"restored");return {"id":id,"listing_id":r["listing_id"],"status":"restored","note":"","description":r["original"]}
+        if r["status"] not in ("updated","uncertain") or not same_text(now.get("description"),r["text"]):raise ValueError("The description was changed in Etsy after this update, so it was left as it is. Restore the newer update first, or copy the original.")
+        try:return {**write_description(id,now,r["original"],"restored"),"description":r["original"]}
+        except Exception as e:
+            if not temporary(e):set_update(id,"updated")
+            raise
 CLEAN_DAYS=30
 def clean_up(confirm=False):
     """Removes the photos of drafts finished more than 30 days ago. History, SKU protection, backups and Etsy are not touched.
@@ -712,6 +788,11 @@ class H(BaseHTTPRequestHandler):
             if method=="GET" and path=="/return-policies":return self.out(200,get("shops/"+shopid()+"/policies/return"))
             if method=="GET" and path=="/economic-operators":return self.out(200,{"results":operators()})
             if method=="GET" and path=="/sections":return self.out(200,get("shops/"+shopid()+"/sections"))
+            if method=="GET" and re.fullmatch(r"/listings/(%s)/\d{1,6}"%"|".join(STATES),path):return self.out(200,listing_page(*path.split("/")[2:]))
+            if method=="POST" and path=="/listings/description":return self.out(200,update_description(p))
+            if method=="GET" and path=="/listings/updates":return self.out(200,update_history())
+            if method=="GET" and re.fullmatch(r"/listings/updates/\d{1,9}",path):return self.out(200,update_row(int(path.split("/")[-1])))
+            if method=="POST" and re.fullmatch(r"/listings/updates/\d{1,9}/restore",path):return self.out(200,restore_description(int(path.split("/")[3])))
             if method=="POST" and path=="/cleanup":return self.out(200,clean_up(p.get("confirm") is True))
             if method=="POST" and path=="/attributes/preview":return self.out(200,attribute_preview(p))
             if method=="POST" and path=="/drafts":return self.out(201,submit(p))
@@ -725,7 +806,7 @@ class H(BaseHTTPRequestHandler):
                 return self.out(200,results)
             return self.out(404,{"error":"Route unavailable"})
         except sqlite3.IntegrityError:self.out(409,{"error":"SKU already has a backend draft job. Check draft history; duplicate creation blocked."})
-        except Exception as e:self.out(400,{"error":str(e)[:500]})
+        except Exception as e:self.out(429 if getattr(e,"status",0)==429 else 400,{"error":str(e)[:500]})
 if __name__=="__main__":
     threading.Thread(target=worker,daemon=True).start()
     if CLOUD:

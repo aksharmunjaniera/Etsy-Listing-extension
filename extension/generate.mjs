@@ -12,7 +12,7 @@ import {retryEligible} from "./drafts.mjs";
 let acted=false;
 for(const type of ["pointerdown","keydown"])window.addEventListener(type,()=>{acted=true},true);
 $("generationOpen").onclick=()=>openJob($("generation").dataset.job);
-const aiSettings=details=>({mode:state.mode,key:state.key,model:state.model,photoDetail:state.photoDetail,consent:state.consent,details,shippingNote:state.saleDefaults.shippingLines});
+export const aiSettings=details=>({mode:state.mode,key:state.key,model:state.model,photoDetail:state.photoDetail,consent:state.consent,details,shippingNote:state.saleDefaults.shippingLines});
 // During a folder queue one product is generated at a time, so a single request is served next.
 export async function generateNow(job){
   if(!state.queue)return run(job);
