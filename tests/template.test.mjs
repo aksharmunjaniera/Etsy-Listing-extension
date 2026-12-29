@@ -8,11 +8,11 @@ test("ERA six material variants use input prices and same quantity",()=>{
  assert.equal(v.rows.length,6);assert.equal(v.dimensions[0],"Material");
  assert.deepEqual(v.rows.map(x=>x.price),[500,500,500,800,800,800]);
  assert(v.rows.every(x=>x.quantity===10));assert.equal(v.rows[5].sku,"EJB7008-5.0CT-18K-WG");assert(d.sharedQuantity);
- assert.throws(()=>materialRows("SKU",500,"",10),/verified/);
+ assert.throws(()=>materialRows("SKU",500,"",10),/Enter the 14K and the 18K price/);
 });
 test("lengths and photo order",()=>{
  assert.deepEqual(parseLengths("7 inch, 7.5 inch"),["7 inch","7.5 inch"]);
- assert.throws(()=>parseLengths("7 inch,7 inch"),/unique/);
+ assert.throws(()=>parseLengths("7 inch,7 inch"),/different lengths/);
  let names=["FAQ.jpg","Rose Gold render.png","White Gold model.jpg","Yellow Gold render.png","Yellow Gold model.jpg","White Gold render.png","Rose Gold model.jpg","Packaging.png"];
  let images=names.map(name=>({name,kind:/packaging/i.test(name)?"packaging":/model/i.test(name)?"generated":"render"}));
  assert.deepEqual(mediaOrder(images).map(x=>x.name),[names[3],names[4],names[5],names[2],names[1],names[6],names[7],names[0]]);

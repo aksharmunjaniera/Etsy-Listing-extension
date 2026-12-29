@@ -19,7 +19,20 @@ hr{border:0;border-top:1px solid var(--border);margin:14px 0}
 .review-bar>button{flex:none}
 #reviewTodo{margin-top:4px;color:var(--plum)}
 #notice{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin:0;border-radius:0;max-height:32vh;overflow:auto}
-#noticeText{min-width:0}
+.error-bar[open] summary .hint{display:none}
+.job-actions button{white-space:nowrap}
+.notice-body{flex:1;min-width:0}
+.notice-more{display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px}
+.notice-more .small{margin-top:6px}
+.message p,.error-list p{margin:0;color:inherit}
+.message details,.notice-more details,.error-list details{font-size:12px}
+.message small,.notice-more small{color:inherit}
+.message .small,.error-list .small{margin-top:6px}
+#generation{flex-wrap:wrap}
+#generationText{flex:1;min-width:0}
+#generationBar{flex-basis:100%;width:100%;height:4px;accent-color:var(--plum)}
+.mode-note{margin:0 0 12px;padding:10px 12px;border-left-color:var(--amber);background:#f9efd9;border-radius:0 8px 8px 0}
+.mode-note p{color:var(--ink)}
 #noticeClose{background:none;color:inherit;padding:0 6px;font-size:16px;line-height:1.2}
 #noticeClose:before{content:"×"}
 .steps{list-style:none;margin:0;padding:0}

@@ -29,7 +29,7 @@ export function productIssues(p={}){
   let out=[];
   if(!/^[\w.-]{1,80}$/.test(trim(p.sku)))out.push(issue("sku","Enter a valid SKU (letters, numbers, dots, underscores or hyphens)."));
   if(!trim(p.name)||trim(p.name).length>180)out.push(issue("name","Enter a product name of 1–180 characters."));
-  if(!trim(p.facts)||trim(p.facts).length>8000)out.push(issue("facts","Enter verified product details (1–8,000 characters)."));
+  if(!trim(p.facts)||trim(p.facts).length>8000)out.push(issue("facts","Enter the product details (up to 8,000 characters)."));
   if(!allowedCategories.includes(p.category))out.push(issue("category","Select a product category."));
   if(materialsProblem(p.materials))out.push(issue("materials",materialsProblem(p.materials)));
   let images=Array.isArray(p.images)?p.images:[];
@@ -48,9 +48,9 @@ export function normalizedResult(r={}){
   return {title:trim(r.title),description:trim(r.description),tags:Array.isArray(r.tags)?r.tags.map(trim):[],categorySuggestion:trim(r.categorySuggestion),attributes:trim(r.attributes),observations:trim(r.observations),warnings:Array.isArray(r.warnings)?r.warnings.map(trim).slice(0,10):[]};
 }
 export function contentIssues(r){
-  if(!r||typeof r!=="object")return [issue("title","Generate listing content first.")];
+  if(!r||typeof r!=="object")return [issue("title","Write the listing first.")];
   let out=[],v=normalizedResult(r);
-  if(!v.title)out.push(issue("title","Enter a listing title before saving or creating a draft."));
+  if(!v.title)out.push(issue("title","Enter a title."));
   else if(v.title.length>140)out.push(issue("title","Title is "+v.title.length+" characters. Shorten it to 140 or fewer."));
   if(titleProblem(v.title))out.push(issue("title",titleProblem(v.title)));
   if(v.description.length<1||v.description.length>12000)out.push(issue("description","Description must contain 1–12,000 characters."));
@@ -62,16 +62,16 @@ export function contentIssues(r){
 export function cleanResult(r,allow=[]){requireNone(contentIssues(r).filter(i=>!allow.includes(i.field)));return normalizedResult(r)}
 function inspectVariants(raw,dims){
   let errors=[],dimensions=trim(dims).split(",").map(trim).filter(Boolean),rows=[],skus=new Set(),combos=new Set();
-  if(dimensions.length>3||new Set(dimensions.map(x=>x.toLowerCase())).size!==dimensions.length)errors.push(issue("dimensions","Use at most three unique variation dimensions."));
+  if(dimensions.length>3||new Set(dimensions.map(x=>x.toLowerCase())).size!==dimensions.length)errors.push(issue("dimensions","Use at most three different names of choices."));
   let lines=trim(raw).split("\n").map((line,i)=>({line,n:i+1})).filter(x=>x.line.trim());
-  if((lines.length>0)!==(dimensions.length>0))errors.push(issue(lines.length?"dimensions":"variants","Enter both variation dimensions and rows, or leave both empty."));
-  if(lines.length>400)errors.push(issue("variants","Maximum 400 variation rows."));
+  if((lines.length>0)!==(dimensions.length>0))errors.push(issue(lines.length?"dimensions":"variants","Enter the names of the choices and the variations, or leave both empty."));
+  if(lines.length>400)errors.push(issue("variants","Etsy allows at most 400 variations."));
   for(const {line,n} of lines){
     const parts=line.split("|").map(trim);
     if(parts.length!==4){errors.push(issue("variants","Row "+n+": use SKU | options | price | quantity."));continue}
     let [sku,opts,price,qty]=parts,values=opts.split("/").map(trim);
     if(!/^[\w.-]{1,80}$/.test(sku))errors.push(issue("variants","Row "+n+": invalid SKU."));
-    if(values.length!==dimensions.length||values.some(v=>!v))errors.push(issue("variants","Row "+n+": options must match the dimensions."));
+    if(values.length!==dimensions.length||values.some(v=>!v))errors.push(issue("variants","Row "+n+": enter one value for each name of a choice, separated by /."));
     if(!Number.isFinite(Number(price))||Number(price)<=0)errors.push(issue("variants","Row "+n+": enter a positive price."));
     if(!/^\d+$/.test(qty)||Number(qty)>999)errors.push(issue("variants","Row "+n+": quantity must be a whole number from 0-999."));
     let key=sku.toLowerCase(),combo=JSON.stringify(values.map(v=>v.toLowerCase()));
@@ -84,10 +84,10 @@ function inspectVariants(raw,dims){
 export function parseVariants(raw,dims){let {dimensions,rows,errors}=inspectVariants(raw,dims);requireNone(errors);return {dimensions,rows}}
 export function draftIssues(p,r,details={}){
   let out=[...productIssues(p),...contentIssues(r)];
-  if(!Number.isFinite(Number(details.price))||Number(details.price)<=0)out.push(issue("price","Enter a verified price greater than zero."));
+  if(!Number.isFinite(Number(details.price))||Number(details.price)<=0)out.push(issue("price","Enter a price greater than zero."));
   if(!/^\d+$/.test(String(details.quantity))||Number(details.quantity)<1||Number(details.quantity)>999)out.push(issue("quantity","Enter a whole-number quantity from 1-999."));
-  if(!trim(details.production))out.push(issue("production","Enter verified production details."));
-  if(!trim(details.shipping))out.push(issue("shipping","Enter verified shipping and processing details."));
+  if(!trim(details.production))out.push(issue("production","Enter the production details."));
+  if(!trim(details.shipping))out.push(issue("shipping","Enter the shipping and processing details."));
   return [...out,...inspectVariants(details.variants,details.dimensions).errors];
 }
 export function verifyDraft(p,r,details){
@@ -99,7 +99,7 @@ export function mockGenerate(p){
   const tags=["fine jewelry","jewelry gift","jewelry design","modern jewelry","everyday jewelry","elegant accessory","gift idea","timeless style","occasion jewelry","gift for her","jewelry accessory","jewelry lovers",category==="other"?"personal style":category];
   return cleanResult({title:repairTitle(p.name).slice(0,140).trim(),description:p.name+"\n\n"+p.facts+(p.materials?"\n\nMaterials: "+p.materials:""),tags,categorySuggestion:p.category,attributes:"Not analyzed in demo mode.",observations:"Mock output uses supplied details only; images were not analyzed.",warnings:["Demo tags are illustrative. Edit them for relevance before preparing a real listing."]});
 }
-export const statusLabels={etsy_created:"Actual Etsy draft",queued:"Queued",generating:"Generating",review:"Review needed",error:"Needs attention",simulated:"Simulated draft",prepared:"Prepared for manual transfer"};
+export const statusLabels={etsy_created:"Draft in Etsy",queued:"Waiting",generating:"Writing",review:"To review",error:"Needs attention",simulated:"Tested locally",prepared:"Copied by hand"};
 
 // User-supplied saved defaults, then per-product overrides. No AI-guessed sale values.
 export function autofillSaleDetails(defaults={},overrides={}){

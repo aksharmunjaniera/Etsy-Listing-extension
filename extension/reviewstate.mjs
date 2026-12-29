@@ -1,6 +1,7 @@
 // Review: reading the fields, saving while typing and the list of open points.
 import * as db from "./store.mjs";
 import {normalizedResult,statusLabels} from "./logic.mjs";
+import {count} from "./messages.mjs";
 import {$,notice,showSaveState,state,statusClass} from "./ui.mjs";
 import {fieldTarget,goTo} from "./errorbar.mjs";
 import {etsyFields,readEtsyReview} from "./shop.mjs";
@@ -38,7 +39,15 @@ export function flushReview(){
   return saving;
 }
 window.addEventListener("pagehide",flushReview);document.addEventListener("visibilitychange",()=>{if(document.hidden)flushReview()});
-export function showStatus(j){$("reviewStatus").textContent=statusLabels[j.status]||j.status;$("reviewStatus").className="pill "+statusClass(j.status)}
+export function showStatus(j){$("reviewStatus").textContent=statusLabels[j.status]||j.status;$("reviewStatus").className="pill "+statusClass(j.status);$("reviewHint").textContent=hint(j)}
+// What the seller does next with the Etsy draft. It changes as soon as the state of the draft changes.
+function hint(j){
+  if(retryEligible(j.etsyJob))return "Etsy did not create this draft. Correct the settings, then click Retry rejected draft.";
+  if(j.etsyJob?.status==="uncertain")return "The draft is not finished. Click Resume draft to add what is missing.";
+  if(j.etsyJob?.status==="created")return "This listing is in Etsy. You publish it there yourself.";
+  if(j.etsyJob)return "The server is creating the draft. You can close the panel.";
+  return j.status==="simulated"?"The local test is passed. Click Create Etsy Draft when the listing is ready.":"Read the text and check every section. Nothing is sent to your shop until you click Create Etsy Draft.";
+}
 // What only an Etsy draft needs. The local checks do not ask for these.
 const needed={taxonomy_id:"Choose the Etsy category.",shipping_profile_id:"Choose the shipping profile.",readiness_state_id:"Choose the processing profile.",who_made:"Choose who made it.",when_made:"Choose when it was made."};
 function reviewTodo(){
@@ -51,7 +60,7 @@ function reviewTodo(){
   if(!d.confirm)out.push({field:"liveReviewConfirm",message:"Tick the final confirmation."});
   return out;
 }
-const reviewCards={reviewDrop:()=>state.job.product.images.length+" photos",contentCard:()=>"Ready",saleCard:()=>{const n=$("variants").value.split("\n").filter(x=>x.trim()).length;return n?n+" variations":"Ready"},etsyCard:()=>"Ready"};
+const reviewCards={reviewDrop:()=>count(state.job.product.images.length,"photo"),contentCard:()=>"Ready",saleCard:()=>{const n=$("variants").value.split("\n").filter(x=>x.trim()).length;return n?count(n,"variation"):"Ready"},etsyCard:()=>"Ready"};
 // Shows what is left per section and in the fixed bar. Returns the unfinished sections.
 export function showTodo(){
   const todo=reviewTodo(),locked=!!state.job?.etsyJob&&!retryEligible(state.job.etsyJob),counts={};

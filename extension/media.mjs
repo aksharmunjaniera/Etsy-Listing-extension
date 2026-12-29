@@ -4,6 +4,7 @@ import {MAX_ALT,altText,moveItem,preparePhotos} from "./photos.mjs";
 import {mediaOrder} from "./template.mjs";
 import {verifiedVideo} from "./video.mjs";
 import {refuseDetails} from "./details.mjs";
+import {count} from "./messages.mjs";
 import {$,el,notice,state} from "./ui.mjs";
 import {updateErrorBar} from "./errorbar.mjs";
 import {formChanged} from "./newlisting.mjs";
@@ -45,10 +46,10 @@ export function photoList(images,target,editable){
     target.append(row)
   }
 }
-const resizedNote=n=>n?n+" large photo(s) resized. ":"";
+const resizedNote=n=>n?count(n,"large photo")+" resized. ":"";
 export async function addFiles(files,replace=false){
   const selected=[...files].filter(f=>accepted.has(f.type));
-  if(!selected.length)throw Error("Choose supported image files.");
+  if(!selected.length)throw Error("Choose JPG, PNG or WebP photos.");
   await refuseDetails(selected,state.reference?.hash);
   const {images,resized}=await preparePhotos(selected,replace?[]:state.images);
   state.images=images;photoList(state.images,$("photoList"),true);formChanged(true);updateErrorBar();
@@ -56,12 +57,12 @@ export async function addFiles(files,replace=false){
 }
 $("photos").onchange=async()=>{try{await addFiles($("photos").files)}catch(e){notice(e.message,true)}finally{$("photos").value=""}};
 async function addReviewPhotos(chosen){
-  const j=state.job;if(!j||j.etsyJob&&!retryEligible(j.etsyJob))throw Error("Cannot change photos for completed or uncertain partial Etsy jobs.");
-  const files=[...chosen].filter(f=>accepted.has(f.type));if(!files.length)throw Error("Choose supported photos.");
+  const j=state.job;if(!j||j.etsyJob&&!retryEligible(j.etsyJob))throw Error("This listing was already sent to Etsy. Change its photos there.");
+  const files=[...chosen].filter(f=>accepted.has(f.type));if(!files.length)throw Error("Choose JPG, PNG or WebP photos.");
   await refuseDetails(files,j.product.detailsHash);
   const {images,resized}=await preparePhotos(files,j.product.images);
   j.product.images=images;photoList(images,$("reviewPhotos"),true);$("liveReviewConfirm").checked=false;reviewChanged();updateErrorBar();
-  notice(resizedNote(resized)+"Photos added. Classify each accurately and regenerate source.");
+  notice(resizedNote(resized)+"Photos added. Choose the type of each one.");
 }
 $("reviewAddPhotos").onchange=async()=>{try{await addReviewPhotos($("reviewAddPhotos").files)}catch(e){notice(e.message,true)}finally{$("reviewAddPhotos").value=""}};
 // Files dropped outside a photo area must not replace the panel with the image.
@@ -72,8 +73,8 @@ for(const [id,add] of [["photoDrop",addFiles],["reviewDrop",addReviewPhotos]]){
   zone.ondragleave=e=>{if(!zone.contains(e.relatedTarget))zone.classList.remove("dragging")};
   zone.ondrop=async e=>{zone.classList.remove("dragging");if(!e.dataTransfer.files.length)return;e.preventDefault();try{await add(e.dataTransfer.files)}catch(err){notice(err.message,true)}};
 }
-$("sortNewPhotos").onclick=()=>{state.images=mediaOrder(state.images);photoList(state.images,$("photoList"),true);formChanged(true);notice("Suggested order applied. Verify the primary image and remaining sequence.");};
-$("sortReviewPhotos").onclick=()=>{if(!state.job||state.job.etsyJob&&!retryEligible(state.job.etsyJob))return;state.job.product.images=mediaOrder(state.job.product.images);photoList(state.job.product.images,$("reviewPhotos"),true);$("liveReviewConfirm").checked=false;reviewChanged();notice("Suggested order applied. Verify before creating the draft.");};
+$("sortNewPhotos").onclick=()=>{state.images=mediaOrder(state.images);photoList(state.images,$("photoList"),true);formChanged(true);notice("Photos sorted. Check the first photo and the order.");};
+$("sortReviewPhotos").onclick=()=>{if(!state.job||state.job.etsyJob&&!retryEligible(state.job.etsyJob))return;state.job.product.images=mediaOrder(state.job.product.images);photoList(state.job.product.images,$("reviewPhotos"),true);$("liveReviewConfirm").checked=false;reviewChanged();notice("Photos sorted. Check the first photo and the order.");};
 $("newVideo").onchange=async()=>{try{state.video=await verifiedVideo($("newVideo").files[0]);$("newVideoName").textContent=state.video.name;formChanged(true)}catch(e){$("newVideo").value="";notice(e.message,true)}};
-$("reviewVideo").onchange=async()=>{try{if(!state.job||state.job.etsyJob&&!retryEligible(state.job.etsyJob))throw Error("Cannot change video on a submitted draft.");state.job.product.video=await verifiedVideo($("reviewVideo").files[0]);$("reviewVideoName").textContent=state.job.product.video.name;$("liveReviewConfirm").checked=false;reviewChanged()}catch(e){notice(e.message,true)}finally{$("reviewVideo").value=""}};
+$("reviewVideo").onchange=async()=>{try{if(!state.job||state.job.etsyJob&&!retryEligible(state.job.etsyJob))throw Error("This listing was already sent to Etsy. Change its video there.");state.job.product.video=await verifiedVideo($("reviewVideo").files[0]);$("reviewVideoName").textContent=state.job.product.video.name;$("liveReviewConfirm").checked=false;reviewChanged()}catch(e){notice(e.message,true)}finally{$("reviewVideo").value=""}};
 $("removeVideo").onclick=()=>{if(!state.job||state.job.etsyJob&&!retryEligible(state.job.etsyJob))return;state.job.product.video=null;$("reviewVideoName").textContent="No video";$("liveReviewConfirm").checked=false;reviewChanged()};

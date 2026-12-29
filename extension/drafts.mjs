@@ -4,7 +4,10 @@ import {encodeImages,livePayload} from "./etsy.mjs";
 import {parseVariants} from "./logic.mjs";
 import {altText} from "./photos.mjs";
 import {parseLengths} from "./template.mjs";
-import {$,el,notice,state,viewing} from "./ui.mjs";
+import {recordError} from "./errors.mjs";
+import {count,draftText,explain} from "./messages.mjs";
+import {$,el,notice,showProblem,state,viewing} from "./ui.mjs";
+import {goTo,showFailure} from "./errorbar.mjs";
 import {flushReview,readyForDraft,reviewChanged,showStatus,showTodo} from "./reviewstate.mjs";
 import {lockReview,openJob,saveReview} from "./review.mjs";
 import {actualStatus,api,defaultsFor,etsyFields} from "./shop.mjs";
@@ -20,8 +23,9 @@ export function fillEtsyReview(j){
     const saved=defaultsFor(j.product.category),added=Object.fromEntries(["return_policy_id","shop_section_id","gpsr_manufacturer","gpsr_responsible","gpsr_safety_warnings"].filter(k=>d[k]===undefined).map(k=>[k,saved[k]]));
     d={...d,...added,confirm:d.confirm&&!Object.values(added).some(Boolean)};
   }
-  for(const [key,id] of Object.entries(etsyFields))$(id).value=d[key]||"";$("liveReviewConfirm").checked=!!d.confirm;$("createEtsy").disabled=!j.result||!!j.etsyJob;updateRetryButton(j);$("etsyProgress").hidden=!j.etsyJob;if(j.etsyJob)renderJob(j.etsyJob,$("etsyProgress"));if(j.etsyJob&&state.backendKey)refreshActual(j).catch(e=>notice(e.message,true))}
-export function renderJob(job,target){target.hidden=false;target.replaceChildren(el("p",job.status+" - "+(job.progress||"")));if(job.error)target.append(el("p",job.error,job.status==="created"?"hint":"error"));if(/^\d+$/.test(String(job.listing_id))){let a=el("a","Open Etsy listing "+job.listing_id);a.href="https://www.etsy.com/your/shops/me/listing-editor/edit/"+job.listing_id;a.target="_blank";a.rel="noopener noreferrer";target.append(a)}}
+  for(const [key,id] of Object.entries(etsyFields))$(id).value=d[key]||"";$("liveReviewConfirm").checked=!!d.confirm;$("createEtsy").disabled=!j.result||!!j.etsyJob;$("createEtsy").textContent="Create Etsy Draft";updateRetryButton(j);$("etsyProgress").hidden=!j.etsyJob;if(j.etsyJob)renderJob(j.etsyJob,$("etsyProgress"),false);if(j.etsyJob&&state.backendKey)refreshActual(j).catch(e=>notice(e.message,true))}
+// The points left for the seller are always listed. A failure is left out where the page already shows it at the top.
+export function renderJob(job,target,failure=true){target.hidden=false;target.replaceChildren(el("p",draftText(job)));if(job.error&&job.status==="created")target.append(el("p",job.error,"hint"));else if(job.error&&failure){const box=el("div",null,"message error");showProblem(box,job.error);target.append(box)}if(/^\d+$/.test(String(job.listing_id))){let a=el("a","Open draft "+job.listing_id+" in Etsy");a.href="https://www.etsy.com/your/shops/me/listing-editor/edit/"+job.listing_id;a.target="_blank";a.rel="noopener noreferrer";target.append(a)}}
 export async function saveDraftState(j,result){
   const known={etsyJob:result};
   if(result.status==="created")Object.assign(known,{status:"etsy_created",error:""});
@@ -30,24 +34,25 @@ export async function saveDraftState(j,result){
   const changed=j.etsyJob?.status!==result.status;Object.assign(j,known);await db.update(j.id,s=>Object.assign(s,known));
   if(state.job?.id!==j.id)return;
   Object.assign(state.job,known);if($("review").hidden)return;
-  renderJob(result,$("etsyProgress"));updateRetryButton(state.job);showStatus(state.job);$("createEtsy").disabled=true;
-  $("reviewError").textContent=state.job.error||"";$("reviewError").hidden=!state.job.error;if(state.job.error&&changed)notice(state.job.error,true);
+  renderJob(result,$("etsyProgress"),false);updateRetryButton(state.job);showStatus(state.job);$("createEtsy").disabled=true;
+  showProblem($("reviewError"),state.job.error);
+  if(state.job.error&&changed){$("notice").hidden=true;goTo($("reviewError"));recordError(state.job.error,"review",state.job.product.sku).catch(()=>{})}
 }
 async function refreshActual(j){const result=await api("/drafts/"+j.etsyJob.id);await saveDraftState(j,result);return result}
-// Follows a job until it ends. A few failed status reads do not matter: the backend keeps working.
+// Follows a job until it ends. A few failed status reads do not matter: the server keeps working.
 async function watchDraft(j){
   for(let i=0,failed=0;i<180;i++){
-    let r;try{r=await refreshActual(j);failed=0}catch(e){if(++failed>4){notice("The draft job continues in the backend, but its status cannot be read: "+e.message,true);return}}
+    let r;try{r=await refreshActual(j);failed=0}catch(e){if(++failed>4){notice("The server keeps working on the draft, but the panel cannot see how far it is. Open Products in a few minutes. Reason: "+explain(e.message).text,true);return}}
     if(r&&!["queued","writing"].includes(r.status)){
-      if(r.status==="created")notice(j.product.sku+": "+(r.error?"Draft saved. Check the listed points in Etsy, then complete compliance checks before publishing.":"API fields and inventory verified. Draft only; complete Etsy manual compliance checks before publishing."));
+      if(r.status==="created")notice(j.product.sku+": "+(r.error?"the draft is in Etsy. Check the points listed under Etsy draft before you publish.":"the draft is in Etsy and complete. Check it there before you publish."));
       return;
     }
     await new Promise(done=>setTimeout(done,2000));
   }
-  notice("Draft job is still running. Overview shows when it finishes.");
+  notice("The server is still working on the draft. Products shows when it is finished.");
 }
 async function submitActual(j,retry=false){
-  if(j.etsyJob&&!retry)throw Error("Actual Etsy job already exists.");if(retry&&!retryEligible(j.etsyJob))throw Error("Retry is not allowed for this job.");
+  if(j.etsyJob&&!retry)throw Error("This product already has an Etsy draft.");if(retry&&!retryEligible(j.etsyJob))throw Error("This draft cannot be sent again.");
   await actualStatus();const p=livePayload(j,j.etsyDetails),v=parseVariants(j.details.variants,j.details.dimensions);
   Object.assign(p,{dimensions:v.dimensions,variants:v.rows,shared_quantity:!!j.details.sharedQuantity,length_options:j.product.category==="Bracelets"?parseLengths(j.details.lengthOptions):[],auto_attributes:j.product.category!=="Other",source_facts:j.product.facts});
   p.images=(await encodeImages(j.product.images)).map((im,i)=>({...im,alt:altText(j.product,j.product.images[i])}));if(j.product.video)p.video=(await encodeImages([j.product.video]))[0];
@@ -58,13 +63,13 @@ async function submitActual(j,retry=false){
     // A clear refusal queued nothing. Without an answer the job may exist, so look it up instead of sending it again.
     if(e.status&&e.status!==409&&e.status<500)throw e;
     job=(await api("/drafts")).find(r=>r.sku.toLowerCase()===j.product.sku.toLowerCase());
-    if(e.status===409&&job){await saveDraftState(j,job);throw Error("This SKU already has an Etsy draft job. Its status is shown under Etsy draft settings.")}
+    if(e.status===409&&job){await saveDraftState(j,job);throw Error("This SKU already has an Etsy draft. Its status is shown under Etsy draft.")}
     if(!["queued","writing","created"].includes(job?.status))throw e;
   }
-  j.error="";await saveDraftState(j,job);notice("Etsy draft job started. You can close the panel; the backend continues.");
+  j.error="";await saveDraftState(j,job);notice("The server is creating the draft with "+count(p.images.length,"photo")+". You can close the panel.");
   await watchDraft(j);
 }
-$("retryActual").onclick=async()=>{if(state.submitting||!readyForDraft())return;if(!confirm("I have checked Etsy Shop Manager and verified that no draft exists for this exact product. Retry the rejected draft with the corrected settings?"))return;state.submitting=true;$("retryActual").disabled=true;try{let j=await saveReview();await submitActual(j,true)}catch(e){notice(e.message,true)}finally{state.submitting=false;if(state.job)updateRetryButton(state.job)}};
+$("retryActual").onclick=async()=>{if(state.submitting||!readyForDraft())return;if(!confirm("Did you look at your drafts in Etsy, and is there no draft of this product? Only then send it again with the corrected settings."))return;state.submitting=true;$("retryActual").disabled=true;try{let j=await saveReview();await submitActual(j,true)}catch(e){showFailure(e)}finally{state.submitting=false;if(state.job)updateRetryButton(state.job)}};
 $("resumeDraft").onclick=async()=>{
   if(state.submitting){notice("Another Etsy draft is still being created. Try again when it finishes.",true);return}
   const j=state.job;if(!j?.etsyJob)return;
@@ -73,25 +78,25 @@ $("resumeDraft").onclick=async()=>{
   catch(e){notice(e.message,true)}finally{state.submitting=false;$("resumeDraft").disabled=false}
 };
 $("freeSku").onclick=async()=>{
-  const j=state.job;if(!j?.etsyJob||!confirm("Continue only if you deleted this draft in Etsy. The backend checks Etsy first. Free "+j.product.sku+" for a new draft?"))return;
+  const j=state.job;if(!j?.etsyJob||!confirm("Did you delete the draft of "+j.product.sku+" in Etsy? The server checks this first. Then you can create a new draft here."))return;
   $("freeSku").disabled=true;
   try{
     await flushReview();await actualStatus();await api("/drafts/"+j.etsyJob.id+"/release",{});
     await db.update(j.id,s=>{delete s.etsyJob;Object.assign(s,{status:"review",error:""});if(s.etsyDetails)s.etsyDetails.confirm=false});
-    if(viewing(j.id))await openJob(j.id);notice(j.product.sku+" is free again. Check the listing, then create a new draft.");
+    if(viewing(j.id))await openJob(j.id);notice("You can create a new draft of "+j.product.sku+". Check the listing first.");
   }catch(e){notice(e.message,true)}finally{$("freeSku").disabled=false}
 };
-$("applyEtsyDefaults").onclick=()=>{if(!state.job)return;let d=defaultsFor(state.job.product.category);for(const [k,id] of Object.entries(etsyFields))if(d[k])$(id).value=d[k];$("liveReviewConfirm").checked=false;reviewChanged();notice("Etsy defaults applied. Verify each field and confirm before retrying.")};
+$("applyEtsyDefaults").onclick=()=>{if(!state.job)return;let d=defaultsFor(state.job.product.category);for(const [k,id] of Object.entries(etsyFields))if(d[k])$(id).value=d[k];$("liveReviewConfirm").checked=false;reviewChanged();notice("Your saved Etsy settings are filled in. Check them, then tick the confirmation again.")};
 
 $("createEtsy").onclick=async()=>{if(state.job?.etsyJob)return;if(state.submitting){notice("Another Etsy draft is still being created. Try again when it finishes.",true);return}
   if(!readyForDraft())return;
   state.submitting=true;
-  $("createEtsy").disabled=true;
+  $("createEtsy").disabled=true;$("createEtsy").textContent="Sending…";
   try{
     const job=await saveReview();
     await submitActual(job);
-  }catch(e){notice(e.message,true)}
+  }catch(e){showFailure(e)}
   finally{
-    state.submitting=false;
+    state.submitting=false;$("createEtsy").textContent="Create Etsy Draft";
     $("createEtsy").disabled=!state.job?.result||!!state.job.etsyJob;
   }};
