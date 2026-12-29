@@ -43,7 +43,7 @@ test("Gemini tags are repaired without losing the listing",()=>{
 });
 test("listing prompt follows the category and assumes no material",()=>{
   const prompt=listingPrompt({...p,category:"Rings"});
-  assert.match(prompt,/heading Ring Details/);
+  assert.match(prompt,/heading Ring details/);
   assert.match(prompt,/fewer than 15 words/);
   assert.match(prompt,/Do not assume the piece is gold/);
 });
@@ -82,7 +82,7 @@ test("one part is generated alone, without photos",async()=>{
     assert.deepEqual([tags.length,...tags.slice(0,3)],[13,"fresh tag","second tag",current.tags[0]]);
     answer={intro:"Intro.",details:[{label:"Material",value:"Gold"}]};
     const text=(await generatePart("description",{...p,category:"Rings"},current,settings)).value;
-    assert.match(text,/^Intro\.\n\nRing Details\n• Product type: Ring\n/);assert.match(text,/\n• Material: Gold\n/);assert.match(text,/\n\nShipping\nShips soon$/);
+    assert.match(text,/^Intro\.\n\nRing details\n• Product type: Ring\n/);assert.match(text,/\n• Material: Solid 9K, 14K & 18K Gold\n/);assert.match(text,/\n\nShipping\nShips soon$/);
     answer={};await assert.rejects(generatePart("description",p,current,settings),/no usable description/);
     answer={title:"Ring",tags:current.tags};await assert.rejects(generate({...p,images:[]},settings),/no usable description/);
     answer={title:" "};await assert.rejects(generatePart("title",p,current,settings),/no usable title/);

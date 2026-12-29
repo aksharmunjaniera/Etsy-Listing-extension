@@ -1,5 +1,5 @@
 // Settings page and setup checklist.
-import {SHIPPING_LINES} from "./description.mjs";
+import {shippingText} from "./description.mjs";
 import {MODELS,activeModel} from "./ai.mjs";
 import {categoryNames} from "./categories.mjs";
 import {$,el,notice,state} from "./ui.mjs";
@@ -34,7 +34,7 @@ export function showSettings(){
   const model=activeModel(state.model),listed=MODELS.some(m=>m.id===model);
   $("modelChoice").value=listed?model:"";$("model").value=listed?"":model;$("modelChoice").onchange();$("photoDetail").value=state.photoDetail;
   $("mode").value=state.mode;$("key").value=state.key;$("consent").checked=!!state.consent;showMode();
-  for(const [k,id] of Object.entries(saleFields))$(id).value=state.saleDefaults[k]||(k==="shippingLines"?SHIPPING_LINES:"");
+  for(const [k,id] of Object.entries(saleFields))$(id).value=k==="shippingLines"?shippingText(state.saleDefaults[k]):state.saleDefaults[k]||"";
 }
 // Setup checklist: [text, finished, group, field]
 function setupSteps(){

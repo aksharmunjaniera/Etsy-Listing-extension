@@ -23,7 +23,7 @@ test("reference error is blocked",()=>{
 });
 
 test("ERA description uses plain-text category heading and bullets",()=>{
- assert.equal(standardDescription("Intro.\n\n### Product Details\n*   **Gemstone:** Diamond\n- Length: 7 inches","Bracelets"),"Intro.\n\nBracelet Details\n\u2022 Gemstone: Diamond\n\u2022 Length: 7 inches");
+ assert.equal(standardDescription("Intro.\n\n### Product Details\n*   **Gemstone:** Diamond\n- Length: 7 inches","Bracelets"),"Intro.\n\nBracelet details\n\u2022 Gemstone: Diamond\n\u2022 Length: 7 inches");
 });
 
 test("Numbered media stays in seller-selected order",()=>{
@@ -36,7 +36,7 @@ test("Quantity rejects a price or values over Etsy limit",()=>{
  assert.equal(materialRows("SKU",1999,2999,10).split("\n").length,6);
 });
 test("Inline master heading becomes separate paragraph",()=>{
- assert.equal(standardDescription("Intro. Bracelet Details\n* Design: Pear","Bracelets"),"Intro.\n\nBracelet Details\n\u2022 Design: Pear");
+ assert.equal(standardDescription("Intro. Bracelet Details\n* Design: Pear","Bracelets"),"Intro.\n\nBracelet details\n\u2022 Design: Pear");
 });
 test("Automatic media order prioritizes seller classified original",()=>{
  assert.deepEqual(draftMediaOrder([{name:"1.png",kind:"generated"},{name:"2.png",kind:"original"},{name:"3.png",kind:"packaging"}]).map(x=>x.name),["2.png","1.png","3.png"]);
