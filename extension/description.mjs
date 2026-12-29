@@ -20,7 +20,7 @@ const NAMES={"Product type":"type|item type",Design:"design|pattern",Style:"styl
   Length:"length|size",Closure:"closure|clasp|clasp type|lock",Adjustability:"adjustability|adjustable|resizable|resizing",Personalization:"personalization|personalisation|engraving","Included items":"included items|included|includes|pieces included|in the box","Care instructions":"care"};
 const plain=v=>typeof v==="string"?v.replace(/\*\*/g,"").replace(/\s+/g," ").trim():"";
 const EMPTY=/^(?:n\/?a|none|unknown|tbd|not (?:specified|stated|provided|available|known|applicable|supplied)|unspecified|-+|\[.*\])\.?$|message us/i;
-function fieldOf(label,category){
+export function fieldOf(label,category){
   const x=plain(label).replace(/^[•*-]\s*/,"").toLowerCase(),own=categoryInfo(category),exact=(map,key)=>map?.[key]&&("|"+map[key].toLowerCase()+"|").includes("|"+x+"|");
   // The names of the category go first: "Width" is a field of a ring, "Backing" one of an earring.
   return FIELDS.find(f=>exact(own.labels,f)||exact(own.names,f))||FIELDS.find(f=>f.toLowerCase()===x||("|"+NAMES[f]+"|").includes("|"+x+"|"));
@@ -59,10 +59,21 @@ function judge(source){
     return ["Closure","Adjustability","Personalization","Included items"].includes(field)?worded(value,item):true;
   };
 }
-// Options the buyer can choose, read from the variation rows.
-export function offered(variants={dimensions:[],rows:[]}){
-  const at=test=>{const i=variants.dimensions.findIndex(test);return i<0?[]:[...new Set(variants.rows.map(r=>r.values[i]))]};
-  return {metals:at(d=>/^(?:material|metal)/i.test(d)),sizes:at(d=>/size|length|diameter|chain/i.test(d))};
+// Options the buyer can choose. Purity and color as separate choices are put together: "14K" and "Yellow" are "14K Yellow Gold".
+export function choicesOf(choices){
+  const tone=/\b(?:yellow|white|rose)\b/i,pure=x=>puritiesIn(x).length>0,metal=/metal|material|gold|purity|colou?r|finish/i;
+  const first=choices.find(c=>c.values.some(pure))||choices.find(c=>/^(?:material|metal)/i.test(c.name)),colour=choices.find(c=>c!==first&&metal.test(c.name)&&c.values.some(x=>tone.test(x)));
+  const metals=!first?[]:colour?[...new Set(first.values.flatMap(m=>pure(m)&&!tone.test(m)?colour.values.filter(x=>tone.test(x)).map(x=>puritiesIn(m)[0]+" "+upper(tone.exec(x)[0].toLowerCase())+" Gold"):[m]))]:first.values;
+  const size=choices.find(c=>c!==first&&c!==colour&&/size|length|diameter|chain/i.test(c.name)),scale=size?.scale||"";
+  return {metals,sizes:!size?[]:size.values.map(x=>!/^\d+(?:[.,]\d+)?$/.test(x)||!scale?x:/^us/i.test(scale)?"US "+x:x+" "+(/^inch/i.test(scale)?"in":scale))};
+}
+export const offered=(variants={dimensions:[],rows:[]})=>choicesOf(variants.dimensions.map((name,i)=>({name,values:[...new Set(variants.rows.map(r=>r.values[i]))]})));
+// Tells whether a text already has the standard format, whoever wrote it.
+export function isStandard(text,category,shipping=""){
+  const [,details,last,...more]=String(text||"").replace(/\r\n/g,"\n").trim().split("\n\n"),labels=detailLabels(category);
+  if(!last||more.length&&!shippingText(shipping).includes("\n\n")||!last.startsWith("Shipping\n"))return false;
+  const [heading,...lines]=details.split("\n");
+  return heading===categoryInfo(category).heading&&lines.length===labels.length&&lines.every((l,i)=>l.replace("Total gemstone weight","Total diamond weight").startsWith("• "+labels[i]+": "));
 }
 const STANDARD={gem:"Lab grown diamond",grade:"E-F / VS-VVS",purities:["9K","14K","18K"],lengths:["6 in","6.5 in","7 in","7.5 in"],closure:"Box clasp with safety latch",
   care:"Remove before swimming, workouts or cleaning. Clean with warm soapy water and a soft brush, and store separately to avoid scratches.",gentle:"Store separately and clean gently with a soft, dry cloth."};
@@ -96,7 +107,7 @@ function settle(product,{metals=[],sizes=[]}={}){
   // Stones
   let gems=[...new Set([...gemsIn(facts.Gemstone||""),...gemsIn(source)])];
   if(/emerald/i.test(facts["Stone shape"]||"")||facts.Gemstone&&gemsIn(expand(facts.Gemstone)).length&&!gemsIn(facts.Gemstone).includes("emerald"))gems=gems.filter(g=>g!=="emerald");
-  const diamond=gems.includes("diamond"),only=diamond&&gems.length===1,odd=/\b(?:natural|mined|genuine|simulated|imitation|faux)\b[ -]+(?:[\w-]+ ){0,2}diamond|simulant|\borigin:\s*(?:natural|mined)/i.exec(source);
+  const diamond=gems.includes("diamond"),only=diamond&&gems.length===1,odd=/\b(?:natural|mined|genuine|simulated|imitation|faux)\b[ -]+(?:(?!lab)[\w-]+ ){0,2}diamond|simulant|\borigin:\s*(?:natural|mined)/i.exec(source);
   const lab=/\bIGI\b/i.test(source)?"IGI":/\b(GIA|GCAL|SGL|HRD|AGS)\b/.exec(source)?.[1]||"IGI",certified=diamond&&!odd&&!/\b(?:no|without|not|un)[ -]?(?:\w+ )?certifi|certificate:\s*(?:no|none)\b/i.test(source)?lab:"";
   const stones=gems.length>0||/\b(?:stones?|gems?|gemstones?|carats?|ctw?|cts)\b/i.test(source.replace(/\d+\s*(?:ct|carat)\s*(?:\w+\s*)?gold/gi," "));
   if(only&&!odd)set.Gemstone=STANDARD.gem+(certified?", "+certified+" certified":"");

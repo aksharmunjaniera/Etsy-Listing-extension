@@ -13,4 +13,5 @@ import "./review.mjs";
 import "./settings.mjs";
 import "./shop.mjs";
 import "./drafts.mjs";
+import "./update.mjs";
 import "./backup.mjs";

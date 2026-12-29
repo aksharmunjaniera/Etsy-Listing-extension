@@ -80,7 +80,9 @@ export function partPrompt(part,p,current,details={},options={}){
   const [keys,rule,more]={
     title:["title",titleRule+" Write a clearly different title from the current one.",{currentTitle:current.title}],
     tags:[tagKeys,tagRule+" Replace the current tags with better or different ones where possible.",{title:current.title,currentTags:current.tags}],
-    description:[descriptionKeys,optionRule+descriptionRule(p,plan(p,options))+" Word the intro differently from the current description.",{title:current.title,currentDescription:current.description}]
+    // The facts of an Etsy listing are its old text already, so nothing is sent twice.
+    description:p.listing?[descriptionKeys,optionRule+descriptionRule(p,plan(p,options))+" facts is the text of the existing listing. Take the product facts from it, but not its wording, offers or advertising.",{}]
+      :[descriptionKeys,optionRule+descriptionRule(p,plan(p,options))+" Word the intro differently from the current description.",{title:current.title,currentDescription:current.description}]
   }[part];
   return "Return JSON with only these keys: "+keys+"."+writer+rule+factRule+sellerInput(p,details,options,more);
 }
@@ -165,7 +167,7 @@ function checkAccess(settings){
 function requireText(raw){if(!words(raw?.intro)&&!words(raw?.description))throw Error("Gemini returned no usable description. Try again.")}
 const optionsOf=details=>{const options=offered(parseVariants(details.variants,details.dimensions));return options.sizes.length?options:{...options,sizes:parseLengths(details.lengthOptions)}};
 export async function generatePart(part,p,current,settings,signal,wait=pause){
-  const details=settings.details||{},options=optionsOf(details),described=raw=>describe(raw,p,{shipping:settings.shippingNote,options});
+  const details=settings.details||{},options=settings.options||optionsOf(details),described=raw=>describe(raw,p,{shipping:settings.shippingNote,options});
   if(settings.mode==="mock")return {value:part==="description"?described({}).text:mockGenerate(p)[part],usage:null};
   checkAccess(settings);
   const {raw,usage}=await requestJson(settings,[{text:partPrompt(part,p,current,details,options)}],partSchema(part,plan(p,options).labels),2048,signal,wait);

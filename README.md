@@ -1,6 +1,6 @@
 # ERA Listing Studio
 
-A Chrome side panel that turns product photos and verified facts into complete Etsy listings, and a small backend that saves them in your shop as **unpublished drafts**. Nothing in this project can publish a listing. You publish in Etsy after your own check.
+A Chrome side panel that turns product photos and verified facts into complete Etsy listings, and a small backend that saves them in your shop as **unpublished drafts**. It can also replace the descriptions of listings you already have, after you approve each text. Nothing in this project can publish a listing. You publish in Etsy after your own check.
 
 - **Extension** (`extension/`): product entry, text from Gemini, review, folder queue. Products and photos are stored in this Chrome profile.
 - **Backend** (`backend/`): signs in to Etsy, checks every setting, writes the draft and reads it back. It runs on Railway or on your own computer.
@@ -71,6 +71,21 @@ The program writes the shop standards itself, so they read the same in every lis
 4. Problems are shown below each folder before anything starts. **Generate** then saves the ticked products and writes their listings one after another. You can keep working or stop. Waiting products stay in the list when the panel is closed, and **Continue** resumes them. Three failures in a row stop the queue.
 5. Open the first product and use **Next to review**. A photo is never marked as genuine automatically, and no draft is created without your confirmation.
 
+## Update descriptions of existing listings
+
+The **Listings** page rewrites old descriptions in the standard format. Only the description is sent to Etsy. Title, tags, price, variations, photos, stock and status are never part of the request.
+
+1. Choose a status and click **Load listings**. Search by title, SKU or listing number, and filter by progress, for example **Old format**.
+2. Tick one, several or all listings and click **Write descriptions**. Listings that already have the standard format are skipped. The facts come from the old text, the title, the materials and the variations. For products created with this tool, your saved facts are used instead. No photos are sent to Gemini, and Gemini is not asked at all if the old text already contains every value.
+3. Open **Compare**. The old and the new text are next to each other in the full workspace and below each other in the side panel. Edit the new text if needed, correct the category and click **Approve**. Every later edit needs a new approval. **Approve selected** approves all ticked texts at once.
+4. **Update in Etsy** sends the approved texts one after another. Active listings change for buyers at once. The button then offers the failed ones again, without touching those that succeeded.
+
+- The notes name missing facts and shop standards that the old text did not state, such as "IGI certified". Approve only what is true for the piece.
+- A listing whose description was changed in Etsy after loading is left as it is. Load the listings again and compare once more.
+- The work stops when Etsy's request limit is reached, when the connection is lost, or after three failures in a row. Written and approved texts stay in this Chrome profile, so you can continue later. Keep the panel open while it works.
+- **Restore original** and the **Update history** put the original description back. The backend keeps the originals. If the text was changed in Etsy since the update, nothing is overwritten.
+- The shop's bracelet reference listing is read-only and does not appear in the list. Drafts that are still being created cannot be updated.
+
 ## EU product safety
 
 Settings, Etsy, **EU product safety** stores the manufacturer, the EU responsible person and safety warnings as defaults. All three can be changed per product. Create the manufacturer and responsible person records in Etsy first; the panel reads only their name and country. The shop itself is allowed as responsible person only when its legal address is in the EU. Production partners are not supported.
@@ -104,10 +119,11 @@ No build step and no packages are needed for the panel.
 
 | Files | Content |
 |---|---|
-| `extension/app.mjs` | Entry point. Loads one module per feature: `home`, `newlisting`, `folders`, `queue`, `generate`, `review`, `reviewstate`, `drafts`, `shop`, `settings`, `backup`, `media`, `errorbar`, `pages`. `ui.mjs` holds the shared state and imports no feature. |
-| `extension/jobs.mjs`, `logic.mjs`, `variants.mjs`, `presets.mjs`, `categories.mjs`, `photos.mjs`, `video.mjs`, … | Rules without page access, covered by unit tests. |
+| `extension/app.mjs` | Entry point. Loads one module per feature: `home`, `newlisting`, `folders`, `queue`, `generate`, `review`, `reviewstate`, `drafts`, `shop`, `settings`, `backup`, `media`, `errorbar`, `pages`, `update` (the Listings page). `ui.mjs` holds the shared state and imports no feature. |
+| `extension/jobs.mjs`, `logic.mjs`, `variants.mjs`, `presets.mjs`, `categories.mjs`, `photos.mjs`, `video.mjs`, `listings.mjs`, … | Rules without page access, covered by unit tests. |
 | `backend/server.py` | Requests, job queue, storage and Etsy calls. |
 | `backend/era_attributes.py`, `backend/era_listing.py` | Attribute matching, text rules and draft comparison. No requests. |
+| `backend/era_updates.py` | Shape of existing listings and the comparison around a description update. No requests. |
 
 ```
 node --test tests/*.test.mjs
