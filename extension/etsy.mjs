@@ -22,16 +22,16 @@ export function sourceConflicts(product,result={}){
   const skuCt=carat(product.sku);
   let total=String(result.description||"").match(/(?:total (?:carat|diamond|gemstone) weight|total weight)\s*[:–-]?\s*(\d+(?:\.\d+)?)\s*(?:ctw|ct)\b/i)?.[1];
   total=total??String(result.description||"").match(/(\d+(?:\.\d+)?)\s*(?:ctw|ct)\s+in total\b/i)?.[1];
-  if(total!==undefined&&skuCt!==undefined&&Number(total)!==Number(skuCt))issues.push("Description total carat weight conflicts with SKU. Verify source details.");
-  if(/\[(?:N|TBD|INSERT[^\]]*)\]/i.test(result.description||""))issues.push("Remove unresolved placeholders from the description.");
+  if(total!==undefined&&skuCt!==undefined&&Number(total)!==Number(skuCt))issues.push("The total carat weight in the description differs from the one in the SKU. Check both.");
+  if(/\[(?:N|TBD|INSERT[^\]]*)\]/i.test(result.description||""))issues.push("The description still contains a placeholder in square brackets. Replace or remove it.");
   const mismatches=(product.images||[]).filter(im=>{let n=carat(im.name);return skuCt!==undefined&&n!==undefined&&Number(n)!==Number(skuCt)});
-  if(mismatches.length)issues.push("SKU indicates "+skuCt+" ct, but "+mismatches.length+" photo filename(s) indicate a different carat weight. Replace with verified matching product photos.");
+  if(mismatches.length)issues.push("The SKU says "+skuCt+" ct, but the file name of "+mismatches.length+(mismatches.length===1?" photo names":" photos names")+" a different carat weight. Use photos of this product.");
   return issues
 }
 export function backendUrl(input){
   const url=new URL(String(input||"http://127.0.0.1:8765"));
-  if(url.username||url.password||url.search||url.hash||url.pathname!=="/")throw Error("Enter only the backend origin, without path or credentials.");
-  if(url.origin!=="http://127.0.0.1:8765"&&!(url.protocol==="https:"&&!url.port&&/^[a-z0-9-]+\.up\.railway\.app$/.test(url.hostname)))throw Error("Use the Railway HTTPS domain or local 127.0.0.1:8765.");
+  if(url.username||url.password||url.search||url.hash||url.pathname!=="/")throw Error("Enter only the server address, such as https://your-service.up.railway.app, with nothing after it.");
+  if(url.origin!=="http://127.0.0.1:8765"&&!(url.protocol==="https:"&&!url.port&&/^[a-z0-9-]+\.up\.railway\.app$/.test(url.hostname)))throw Error("The server address must be your Railway address (https://….up.railway.app) or http://127.0.0.1:8765 for the server on this computer.");
   return url.origin
 }
 // Uploads and backups carry photos and may take minutes. Only reads are repeated: a repeated write could act twice.
@@ -42,23 +42,23 @@ export async function localApi(key,path,body,origin="http://127.0.0.1:8765",wait
     const again=read&&attempt<1;let resp;
     try{resp=await fetch(backendUrl(origin)+path,{redirect:"error",cache:"no-store",signal:AbortSignal.timeout(seconds*1000),method:read?"GET":"POST",headers:{"X-Studio-Key":key,"Content-Type":"application/json"},...(read?{}:{body:JSON.stringify(body)})})}
     catch(e){
-      if(e.name==="TimeoutError")throw Error("The backend did not answer within "+seconds+" seconds.");
+      if(e.name==="TimeoutError")throw Error("The server did not answer within "+seconds+" seconds.");
       if(again){await wait(1500);continue}
-      throw Error("The backend cannot be reached. Check the connection and that the backend is running.");
+      throw Error("The server cannot be reached.");
     }
     if(again&&[502,503,504].includes(resp.status)){await wait(1500);continue}
-    let result;try{result=await resp.json()}catch{throw Error("Backend not ready (HTTP "+resp.status+"). Check Railway deployment and retry connection, not draft creation.")}
-    if(!resp.ok)throw Object.assign(Error(result.error||"Backend request failed"),{status:resp.status});
+    let result;try{result=await resp.json()}catch{throw Error("Server not ready (HTTP "+resp.status+"). Check the Railway deployment.")}
+    if(!resp.ok)throw Object.assign(Error(result.error||"The server refused the request."),{status:resp.status});
     return result;
   }
 }
 export function livePayload(job,live){
   const d=job.details||{},p=job.product,r=job.result;
-  if(!live.confirm||!p.images.some(i=>i.kind==="original"))throw Error("Actual Etsy drafts require explicit confirmation and a genuine unedited product photo.");
+  if(!live.confirm||!p.images.some(i=>i.kind==="original"))throw Error("Tick the final confirmation and mark at least one genuine photo first.");
   const missing=["taxonomy_id","shipping_profile_id","readiness_state_id"].filter(k=>!/^\d+$/.test(String(live[k]))||Number(live[k])<1);
-  if(missing.length)throw Error("Missing Etsy settings: "+missing.join(", "));
-  if(!["i_did","collective"].includes(live.who_made)||!whenMadeOptions.slice(1).some(x=>x[0]===live.when_made))throw Error("Complete who-made and when-made fields.");
-  if(!Number.isFinite(Number(d.price))||Number(d.price)<=0||!/^\d+$/.test(String(d.quantity))||Number(d.quantity)<1||Number(d.quantity)>999)throw Error("Enter verified price and quantity (1-999); demo values cannot be used.");
+  if(missing.length)throw Error("Choose these Etsy settings first: "+missing.map(k=>({taxonomy_id:"Etsy category",shipping_profile_id:"shipping profile",readiness_state_id:"processing profile"})[k]).join(", ")+".");
+  if(!["i_did","collective"].includes(live.who_made)||!whenMadeOptions.slice(1).some(x=>x[0]===live.when_made))throw Error("Choose who made it and when it was made.");
+  if(!Number.isFinite(Number(d.price))||Number(d.price)<=0||!/^\d+$/.test(String(d.quantity))||Number(d.quantity)<1||Number(d.quantity)>999)throw Error("Enter the price and a quantity from 1 to 999.");
   const optional=Object.fromEntries(["return_policy_id","shop_section_id"].filter(k=>/^[1-9]\d*$/.test(String(live[k]??""))).map(k=>[k,live[k]]));
   for(const k of ["gpsr_manufacturer","gpsr_responsible"])if(/^(seller|[1-9]\d*)$/.test(live[k]||""))optional[k]=live[k];
   if(live.gpsr_safety_warnings?.trim())optional.gpsr_safety_warnings=live.gpsr_safety_warnings.trim();

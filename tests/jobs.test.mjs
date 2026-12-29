@@ -41,7 +41,7 @@ test("what would be ignored or wrong is named before the start",()=>{
   assert.match(problems("sku,category\nX,Shoes",null),/unknown category/i);
   assert.match(problems("sku,category\nX,rings",plain),/differs/);
   assert.match(problems("",null),/Choose a template/);
-  assert.match(problems("sku,category\nX,Rings",null),/product name.*verified product details/);
+  assert.match(problems("sku,category\nX,Rings",null),/product name.*Enter the product details/);
   assert.equal(problems("sku,template,price\nX,plain,650",template),"");
   assert.match(problems("",plain,0),/No JPG/);assert.match(problems("",plain,21),/at most 20/);
   assert.match(folderProblems(planFolder({sku:"bad sku",template:plain}),1,{}).join(),/valid SKU/);

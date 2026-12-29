@@ -5,7 +5,7 @@ export const METALS=["14K Yellow Gold","14K Rose Gold","14K White Gold","18K Yel
 export function materialRows(sku,p14,p18,qty){
   const base=String(sku).trim().replace(/-(?:14K|18K)-(?:YG|RG|WG)$/i,"");
   if(!/^[\w.-]{1,72}$/.test(base))throw Error("Enter a valid base SKU (max 72 characters).");
-  if(![p14,p18].every(v=>Number.isFinite(Number(v))&&Number(v)>0&&Number(v)<1e8))throw Error("Enter verified 14K and 18K prices.");
+  if(![p14,p18].every(v=>Number.isFinite(Number(v))&&Number(v)>0&&Number(v)<1e8))throw Error("Enter the 14K and the 18K price.");
   if(!/^\d+$/.test(String(qty))||Number(qty)<1||Number(qty)>999)throw Error("Quantity must be 1-999; enter quantity (not the 18K price).");
   return METALS.map((m,i)=>base+"-"+m.slice(0,3)+"-"+["YG","RG","WG"][i%3]+" | "+m+" | "+Number(i<3?p14:p18)+" | "+qty).join("\n");
 }
@@ -19,7 +19,7 @@ export function standardDescription(value,category){
 }
 export function parseLengths(str){
  const options=String(str||"").split(",").map(x=>x.trim()).filter(Boolean);
- if(options.length>30||new Set(options.map(x=>x.toLowerCase())).size!==options.length||options.some(x=>x.length>45))throw Error("Enter up to 30 unique verified length options (45 characters each).");
+ if(options.length>30||new Set(options.map(x=>x.toLowerCase())).size!==options.length||options.some(x=>x.length>45))throw Error("Enter up to 30 different lengths, each with at most 45 characters.");
  return options;
 }
 export function templateDetails(details,sku,p14,p18){

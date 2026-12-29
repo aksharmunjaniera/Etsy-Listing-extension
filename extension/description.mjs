@@ -191,7 +191,7 @@ export function describe(raw,product,{shipping="",options={}}={}){
   let intro=plain(raw.intro)||plain(own[0]);
   if(intro&&(!supports(proof)(intro)||!gemsIn(intro).every(g=>gemsIn(proof).includes(g))))notes.push("The introduction states a number, stone, purity or origin that is not in your facts. Check it.");
   if(!intro)intro=[product.name,...String(product.facts||"").split("\n").filter(l=>!/^[^:]{2,40}:/.test(l))].map(x=>plain(x).replace(/\.$/,"")).filter(Boolean).join(". ")+".";
-  if(bare)notes.push("Your facts name no stone, so the stone fields say \""+NONE+"\". Add the stone under Verified source facts if there is one.");
-  if(open.length)notes.push("No verified value for "+open.join(", ")+". The description says \""+ASK+"\" there. Add the facts and write a new description, or type them in.");
+  if(bare)notes.push("Your facts name no stone, so the stone fields say \""+NONE+"\". Add the stone under Product details if there is one.");
+  if(open.length)notes.push("Your details do not name "+open.join(", ")+". The description says \""+ASK+"\" there. Add them to the product details and write a new description, or type them in.");
   return {text:intro+"\n\n"+info.heading+"\n"+lines.join("\n")+"\n\nShipping\n"+shippingText(shipping),open,notes};
 }

@@ -10,7 +10,8 @@ import {buildPreset,defaultTemplate,presetChoices,toggleDefault} from "./presets
 import {draftMediaOrder} from "./template.mjs";
 import {hasChoices} from "./variants.mjs";
 import {$,el,notice,state} from "./ui.mjs";
-import {updateErrorBar} from "./errorbar.mjs";
+import {count} from "./messages.mjs";
+import {showFailure,updateErrorBar} from "./errorbar.mjs";
 import {page} from "./pages.mjs";
 import {photoList} from "./media.mjs";
 import {generateNow} from "./generate.mjs";
@@ -18,10 +19,10 @@ import {aiProblem} from "./queue.mjs";
 import {onFormInput} from "./review.mjs";
 import {defaultsFor} from "./shop.mjs";
 for(const name of categoryNames)$("create").elements.category.append(new Option(categoryLabel(name),name));
-function factsHint(){$("create").elements.facts.placeholder="Verified details: "+categoryInfo($("create").elements.category.value).facts+"."}
+function factsHint(){$("create").elements.facts.placeholder="What you know for certain: "+categoryInfo($("create").elements.category.value).facts+"."}
 $("create").addEventListener("reset",()=>setTimeout(factsHint));factsHint();
 $("create").onsubmit=async e=>{
-  e.preventDefault();state.tried=true;if(state.busy&&!state.queue){notice("Wait until the current generation finishes. Your form stays filled in.",true);return}
+  e.preventDefault();state.tried=true;if(state.busy&&!state.queue){notice("Another listing is being written. Try again when it is ready. Your form stays filled in.",true,false);return}
   try{
     const {salePrice,saleQuantity,saleProduction,saleShipping,dimensions,variants,rowsShared,...productFields}=Object.fromEntries(new FormData(e.target));
     const product={...productFields,images:$("autoMediaOrder").checked?draftMediaOrder(state.images):state.images,video:state.video||null,sku:e.target.elements.sku.value.trim()},choices=newBuilder.value();
@@ -34,7 +35,7 @@ $("create").onsubmit=async e=>{
     if(state.details?.notes.length)job.detailNotes=state.details.notes;
     if(hasChoices(choices))rememberSizes(product.category,choices.sizes);
     await db.add(job);emptyForm();await generateNow(job);
-  }catch(err){notice(err.name==="ConstraintError"?"This SKU already exists. Open it from Overview.":err.message,true)}
+  }catch(err){if(err.name==="ConstraintError")notice("This SKU already exists. Open it from Products.",true);else showFailure(err)}
 };
 $("create").addEventListener("input",e=>{if(!["sku","category"].includes(e.target.name)&&!["templateSelect","templateName"].includes(e.target.id))state.typed=true;
   if(e.target.name&&!state.hand.includes(e.target.name))state.hand.push(e.target.name);formChanged();onFormInput()});
@@ -62,7 +63,7 @@ export function fillCreate(preset,source,auto=false){
   form.elements.rowsShared.checked=!read&&!!preset.sharedQuantity;$("newTaxonomy").value=preset.etsy?.taxonomy_id||"";
   newBuilder.load(preset.category,read?.choices);$("newBuilderBox").open=hasChoices(read?.choices);$("newRows").open=!read;
   factsHint();state.preset=structuredClone(preset);state.auto=auto;
-  $("presetNote").textContent="Filled from "+source+"."+(read?"":" Its variation rows are under Advanced and are renamed to the new SKU."+(preset.lengthOptions?" Bracelet lengths to add: "+preset.lengthOptions+".":""))+" Enter the SKU, add this product's photos and check every detail, weight and price.";
+  $("presetNote").textContent="Filled from "+source+"."+(read?"":" Its variations are under Advanced: variations as text, and get the new SKU."+(preset.lengthOptions?" Bracelet lengths to add: "+preset.lengthOptions+".":""))+" Enter the SKU, add this product's photos and check every detail, weight and price.";
   $("presetBox").hidden=false;applyDetails();formChanged();updateErrorBar();
 }
 // A default template fills only a form nobody has written in.
@@ -104,7 +105,7 @@ export async function restoreForm(){
   $("presetNote").textContent="Unfinished listing from "+new Date(saved.saved).toLocaleString()+". Continue where you stopped.";$("presetBox").hidden=false;updateErrorBar();
 }
 export function showUnfinished(){
-  $("unfinished").hidden=!formFilled();$("unfinishedName").textContent="Unfinished listing "+formName();$("unfinishedInfo").textContent=state.images.length+" photos · kept in this browser";
+  $("unfinished").hidden=!formFilled();$("unfinishedName").textContent="Unfinished listing "+formName();$("unfinishedInfo").textContent=count(state.images.length,"photo")+" · kept in this browser";
 }
 $("continueForm").onclick=()=>page("new");
 $("discardForm").onclick=()=>{if(!confirm("Discard the unfinished listing "+formName()+", including its photos? This cannot be undone."))return;emptyForm();showUnfinished()};
@@ -140,12 +141,12 @@ function showDetails(differs=[],kept=[]){
   $("detailsPreview").hidden=!image;$("detailsPicture").removeAttribute("src");if(image){$("detailsPicture").src=URL.createObjectURL(image.blob);$("detailsName").textContent=image.name}
   $("readDetails").disabled=!!reading;$("readDetails").textContent=reading?"Reading…":found?"Read again":"Read details";
   box.hidden=!found;if(!found)return;
-  const count=Object.keys(found.form).length+found.facts.length+(found.choices?1:0)-differs.length-kept.length;
-  box.replaceChildren(el("p",count?count+" details filled in below. Compare them with the image.":"No product details were found in this image."),...differs.map(([key,value])=>{
+  const filled=Object.keys(found.form).length+found.facts.length+(found.choices?1:0)-differs.length-kept.length;
+  box.replaceChildren(el("p",filled?count(filled,"detail")+" filled in below. Compare them with the image.":"No product details were found in this image."),...differs.map(([key,value])=>{
     const row=el("div",null,"copyrow"),use=el("button","Use","secondary small"),[name,label]=detailFields[key];use.type="button";use.setAttribute("aria-label","Use "+label+" from the image");
     use.onclick=()=>{const field=$("create").elements[name];field.value=value;if(key==="category")field.dispatchEvent(new Event("change",{bubbles:true}));state.hand=state.hand.filter(n=>n!==name);use.disabled=true;use.textContent="Used";formChanged();updateErrorBar()};
     row.append(el("span",label+" in the image: "+value),use);return row;
-  }),...kept.map(line=>el("p","Your specification was kept. The image says "+line)),...found.notes.map(text=>el("p",text)));
+  }),...kept.map(line=>el("p","Your own detail was kept. The image says "+line)),...found.notes.map(text=>el("p",text)));
 }
 export async function readReference(){
   if(!state.reference||reading)return;
@@ -238,7 +239,7 @@ $("create").elements.category.addEventListener("change",()=>{
   if(!state.typed&&state.auto){resetFields();form.category.value=category}
   else if(kept&&kept.category!==category){
     Object.assign(kept,{etsy:{},category});form.dimensions.value=form.variants.value="";$("newTaxonomy").value="";
-    $("presetNote").textContent="Category changed: copied Etsy settings, sizes and typed rows were removed. Check every detail.";
+    $("presetNote").textContent="Category changed: copied Etsy settings, sizes and variations as text were removed. Check every detail.";
   }
   newBuilder.setCategory(category);factsHint();applyDefault();formChanged();updateErrorBar();
 });

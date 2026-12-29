@@ -20,7 +20,7 @@ test("Gemini title repairs preserve review content and strict manual validation"
   assert.equal(shortened.title,"A".repeat(134));
   assert.match(shortened.warnings[0],/shortened/);
   assert.equal(prepare("A".repeat(139)+"💎").title,"A".repeat(139));
-  assert.throws(()=>cleanResult({...raw,title:"  "}),/Enter a listing title/);
+  assert.throws(()=>cleanResult({...raw,title:"  "}),/Enter a title/);
   assert.throws(()=>cleanResult({...raw,title:full+"a"}),/141 characters/);
 });
 const d={confirm:true,price:"100",quantity:"2",production:"Owner made, made to order",shipping:"Verified test shipping",dimensions:"Gold purity, Metal colour",variants:"A | 14K / Yellow | 100 | 2\nB | 14K / Rose | 100 | 2"};

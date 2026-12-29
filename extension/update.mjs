@@ -1,8 +1,9 @@
-// Etsy listings: writes new descriptions for existing listings and sends the approved ones to Etsy.
+// Update page: writes new descriptions for existing listings and sends the approved ones to Etsy.
 import * as db from "./store.mjs";
 import {generatePart} from "./ai.mjs";
 import {categoryLabel,categoryNames} from "./categories.mjs";
 import {addedStandards,categoryOf,conflictsOf,listingStates,matches,needsText,productFrom,reuse,sameText,stateLabel} from "./listings.mjs";
+import {explain} from "./messages.mjs";
 import {$,currentPage,el,notice,state} from "./ui.mjs";
 import {aiSettings} from "./generate.mjs";
 import {aiProblem} from "./queue.mjs";
@@ -38,7 +39,7 @@ function rowNode(row){
   const box=el("div",null,"job list-row"),line=el("div",null,"list-line"),tick=el("input"),left=el("div",null,"job-left"),t=texts.get(row.id),[text,cls]=label(row);box.dataset.id=row.id;
   tick.type="checkbox";tick.checked=picked.has(row.id);tick.setAttribute("aria-label","Select "+row.title);tick.onchange=()=>{tick.checked?picked.add(row.id):picked.delete(row.id);showBar()};
   left.append(el("strong",row.title),el("small",[row.skus.length?row.skus[0]+(row.skus.length>1?" + "+plural(row.skus.length-1,"SKU"):""):"No SKU",stateLabel(row.state),categoryLabel(categoryFor(row))].join(" · ")),el("span",text,"pill "+cls));
-  if(t?.error)left.append(el("small",t.error,"field-error"));
+  if(t?.error)left.append(el("small",explain(t.error).text,"field-error"));
   line.append(tick,left,button(open.has(row.id)?"Close":t?.text?"Compare":"View","secondary small",()=>{open.has(row.id)?open.delete(row.id):open.add(row.id);draw(row.id)}));
   box.append(line);if(open.has(row.id))box.append(compare(row,t));
   return box;
@@ -114,7 +115,7 @@ async function loadPages(states){
     const found=new Map();
     for(let at=0;at!==null&&!stopping;){
       progress(found.size,0,"Loading "+stateLabel(name).toLowerCase()+" listings: "+found.size);$("listBar").removeAttribute("value");
-      let part;try{part=await api("/listings/"+name+"/"+at)}catch(e){throw e.status===404?Error("The backend does not know this feature yet. Update the backend first."):e}
+      let part;try{part=await api("/listings/"+name+"/"+at)}catch(e){throw e.status===404?Error("Your server does not know this feature yet. Update the server first."):e}
       for(const r of part.results)found.set(r.id,r);at=part.next;
     }
     if(stopping)break;
@@ -209,7 +210,7 @@ async function showHistory(){
     await connected();const list=await api("/listings/updates");$("listHistoryRows").replaceChildren();
     for(const u of list){
       const row=el("div",null,"job"),left=el("div",null,"job-left"),actions=el("div",null,"job-actions"),text=el("div",null,"compare-old");text.hidden=true;
-      left.append(el("strong",u.title),el("small",new Date(u.created*1000).toLocaleString()),el("span",{updated:"Updated",restored:"Restored",uncertain:"Check in Etsy"}[u.status],"pill "+(u.status==="uncertain"?"warn":"good")));if(u.error)left.append(el("small",u.error,"hint"));
+      left.append(el("strong",u.title),el("small",new Date(u.created*1000).toLocaleString()),el("span",{updated:"Updated",restored:"Restored",uncertain:"Check in Etsy"}[u.status],"pill "+(u.status==="uncertain"?"warn":"good")));if(u.error)left.append(el("small",explain(u.error).text,"hint"));
       actions.append(button("Show original","secondary small",async b=>{if(!text.textContent)text.textContent=(await api("/listings/updates/"+u.id)).original;text.hidden=!text.hidden;b.textContent=text.hidden?"Show original":"Hide original"}));
       if(u.status!=="restored")actions.append(button("Restore","secondary small",()=>restore(u.id,u.title)));
       row.append(left,actions);$("listHistoryRows").append(row,text);
@@ -231,7 +232,7 @@ export async function showListings(){
     const id=String(state.etsyStatus?.shop?.shop_id||"");
     if(id&&id!==shop&&!running)await openShop(id);
     if(currentPage()==="listings")showRows();
-    if(!id)$("listInfo").textContent="Connect the backend and authorize your Etsy shop in Settings first.";
+    if(!id)$("listInfo").textContent="Connect your server and authorize your Etsy shop in Settings first.";
   }catch(e){notice(e.message,true)}
 }
 $("listSearch").oninput=$("listShow").onchange=()=>{shown=PAGE;showRows()};

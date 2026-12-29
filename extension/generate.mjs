@@ -4,6 +4,8 @@ import {addUsage,generate,generatePart} from "./ai.mjs";
 import {recordError} from "./errors.mjs";
 import {applyAltTexts} from "./photos.mjs";
 import {$,el,notice,showGeneration,state,viewing} from "./ui.mjs";
+import {explain} from "./messages.mjs";
+import {goTo} from "./errorbar.mjs";
 import {refresh} from "./home.mjs";
 import {flushReview,reviewValues,sourceChanged} from "./reviewstate.mjs";
 import {lockReview,openJob,showNotes} from "./review.mjs";
@@ -21,24 +23,25 @@ export async function generateNow(job){
 }
 // A quiet run belongs to the folder queue and never takes the seller away from another page. Returns the failure text.
 export async function run(job,quiet=false){
-  if(state.busy)throw Error("Another product is already generating in this panel.");
+  if(state.busy)throw Error("Another listing is being written. Try again when it is ready.");
   state.busy=true;acted=false;$("start").disabled=!quiet;
   const sku=job.product.sku,ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),90000);let failure="";
   try{
     // The panel may also be open in a tab. Only one of them takes a waiting product.
     let mine=true;await db.update(job.id,s=>{if(quiet&&s.status!=="queued"){mine=false;return}s.status="generating";s.error="";delete s.first});if(!mine)return "";
-    showGeneration("Generating "+sku+"… You can keep working.");
+    showGeneration("Writing "+sku+"… You can keep working.");
     if(viewing(job.id))await openJob(job.id);else if(!$("home").hidden)refresh();
     window.dispatchEvent(new Event("era-queue"));
     const made=await generate(job.product,aiSettings(job.details),ctrl.signal);
     await db.update(job.id,s=>{if(s.etsyDetails)s.etsyDetails.confirm=false;applyAltTexts(s.product.images,job.product.images,made.altTexts);Object.assign(s,{result:made.result,descriptionNotes:made.notes||[],usage:made.usage,generationMode:state.mode,error:"",status:"review"})});
   }catch(e){
-    failure=e.name==="AbortError"?"Generation timed out. Retry when ready.":String(e.message).slice(0,400);
+    failure=e.name==="AbortError"?"Gemini did not answer in time. Try again.":String(e.message).slice(0,400);
     await db.update(job.id,s=>{s.status="error";s.error=failure}).catch(()=>{});
   }finally{clearTimeout(timer);state.busy=false;$("start").disabled=false}
-  showGeneration(failure?sku+" failed: "+failure:sku+" is ready.",job.id);
-  if(viewing(job.id)||!quiet&&!acted){await openJob(job.id);notice(failure||"Listing content is ready to review.",!!failure);return failure}
+  showGeneration(failure?sku+" failed: "+explain(failure).text:sku+" is ready.",job.id);
   if(failure)await recordError(failure,"generation",sku).catch(()=>{});
+  // A failure is shown once, at the top of the opened product.
+  if(viewing(job.id)||!quiet&&!acted){await openJob(job.id);if(failure)goTo($("reviewError"));else notice("The listing is written. Read it and check every section.");return failure}
   if(!$("home").hidden)refresh();else if(state.job&&!$("review").hidden)$("retry").disabled=false;
   return failure;
 }
@@ -46,9 +49,9 @@ export async function run(job,quiet=false){
 async function newPart(part,button){
   const j=state.job,shown=()=>part==="tags"?$("tags").value.split("\n").map(x=>x.trim()).filter(Boolean):$(part).value;
   if(state.writing)throw Error("Wait until the current text is written.");
-  if(!j?.result)throw Error("Generate listing content first.");
+  if(!j?.result)throw Error("Write the listing first.");
   if(state.submitting||j.etsyJob&&!retryEligible(j.etsyJob))throw Error("This listing was already sent to Etsy.");
-  if(sourceChanged(j.product))throw Error("Product details changed. Click Save source and generate new text instead.");
+  if(sourceChanged(j.product))throw Error("You changed the product details. Click Save details and write new text instead.");
   const show=value=>{$(part).value=[].concat(value).join("\n");$("liveReviewConfirm").checked=false;$(part).dispatchEvent(new Event("input",{bubbles:true}))};
   state.writing=true;if(state.job)lockReview(state.job);button.textContent="Writing…";
   const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),60000);

@@ -1,9 +1,10 @@
-// Folders page: prepares many products at once from one parent folder, a template and an optional CSV.
+// Bulk page: prepares many products at once from one parent folder, a template and an optional CSV.
 import * as db from "./store.mjs";
 import {addDetails,folderProblems,buildJob,planFolder,readSheet,sampleSheet} from "./jobs.mjs";
 import {readDetails} from "./ai.mjs";
 import {fingerprint,isDetailsFile,refuseDetails} from "./details.mjs";
 import {accepted,statusLabels} from "./logic.mjs";
+import {count,explain} from "./messages.mjs";
 import {preparePhotos} from "./photos.mjs";
 import {draftMediaOrder} from "./template.mjs";
 import {verifiedVideo} from "./video.mjs";
@@ -22,7 +23,7 @@ $("folder").onchange=()=>{
     const parts=f.webkitRelativePath.split("/"),key=parts.length>2?parts[1]:parts[0];
     if(!groups.has(key))groups.set(key,{photos:[],videos:[],details:[]});groups.get(key)[video?"videos":isDetailsFile(f.name)?"details":"photos"].push(f);
   }
-  renderFolders();if(!groups.size)notice("No supported images in selected folder.",true);
+  renderFolders();if(!groups.size)notice("This folder contains no JPG, PNG or WebP photos.",true);
 };
 const metalsOfTemplates=()=>state.templates.flatMap(t=>t.preset.choices?.metals||[]);
 $("sheet").onchange=async()=>{
@@ -31,7 +32,7 @@ $("sheet").onchange=async()=>{
     const bytes=await file.arrayBuffer();let text;
     // Excel on Windows may save a CSV in the older Western character set.
     try{text=new TextDecoder("utf-8",{fatal:true}).decode(bytes)}catch{text=new TextDecoder("windows-1252").decode(bytes)}
-    sheet=readSheet(text,metalsOfTemplates());$("sheetName").textContent=file.name+" · "+sheet.products.size+" products";
+    sheet=readSheet(text,metalsOfTemplates());$("sheetName").textContent=file.name+" · "+count(sheet.products.size,"product");
   }catch(e){sheet=null;$("sheetName").textContent="";notice(e.message,true)}
   finally{$("sheet").value="";$("clearSheet").hidden=!sheet;failures=new Map();renderFolders()}
 };
@@ -50,7 +51,7 @@ export async function renderFolders(){
   const ready=[];
   $("groups").replaceChildren(...[...groups].map(([sku,files])=>{
     const row=el("div",null,"job"),left=el("div",null,"job-left"),box=el("input"),label=el("label",null,"check"),job=known.get(sku.toLowerCase()),b=el("button",job?"Open":"Prepare","secondary small");
-    box.type="checkbox";label.append(box,el("strong",sku));left.append(label,el("small",files.photos.length+(files.photos.length===1?" photo":" photos")+(files.videos.length?" · video":"")+(files.details.length?" · details image, not sent to Etsy":"")));b.type="button";
+    box.type="checkbox";label.append(box,el("strong",sku));left.append(label,el("small",count(files.photos.length,"photo")+(files.videos.length?" · video":"")+(files.details.length?" · details image, not sent to Etsy":"")));b.type="button";
     if(job){
       box.disabled=true;left.append(el("span",statusLabels[job.status]||job.status,"pill "+statusClass(job.status)));b.onclick=()=>openJob(job.id);
     }else{
@@ -58,7 +59,7 @@ export async function renderFolders(){
       if(files.details.length>1)problems.push("More than one details image. Keep one.");
       if(files.details.length&&state.mode!=="gemini")problems.push("Add your Gemini key in Settings to read the details image.");
       if(files.videos.length>1)problems.push("More than one video. Etsy accepts one.");
-      if(failures.has(sku))problems.push(failures.get(sku));
+      if(failures.has(sku))problems.push(explain(failures.get(sku)).text);
       box.disabled=saving||!!problems.length;box.checked=!problems.length&&!off.has(sku);if(box.checked)ready.push(sku);
       box.onchange=()=>{box.checked?off.delete(sku):off.add(sku);renderFolders()};
       for(const text of problems)left.append(el("small",text,"field-error"));
@@ -69,7 +70,7 @@ export async function renderFolders(){
   const loose=sheet?[...sheet.problems,...sheet.unused.map(x=>"The column \""+x+"\" is not used."),...(groups.size?[...sheet.products.values()].filter(r=>![...groups.keys()].some(k=>k.toLowerCase()===r.sku.toLowerCase())).map(r=>r.sku+" has no folder."):[])]:[];
   $("sheetNotes").hidden=!loose.length;$("sheetNotes").textContent=loose.join("\n");
   $("bulkAction").hidden=!groups.size;$("bulkStart").disabled=saving||!ready.length;
-  if(!saving)$("bulkStart").textContent=ready.length?"Generate "+ready.length+" product"+(ready.length===1?"":"s"):"Nothing to generate";
+  if(!saving)$("bulkStart").textContent=ready.length?"Write "+count(ready.length,"listing"):"No folder is ready yet";
   $("bulkStart").onclick=()=>createProducts(ready);
 }
 // Opens one folder in New listing, filled as far as the template and the CSV allow.
@@ -106,7 +107,7 @@ async function createProducts(skus){
       }catch(e){failures.set(sku,e.name==="ConstraintError"?"This SKU already exists.":e.name==="TimeoutError"?"Reading the details image timed out. Try again.":e.message)}
     }
   }finally{saving=false;await renderFolders()}
-  if(failures.size)notice(failures.size+" product(s) could not be saved. The reason is shown below each one.",true);
+  if(failures.size)notice(count(failures.size,"product")+" could not be saved. The reason is shown at each folder.",true);
   if(saved)runQueue();
 }
 window.addEventListener("era-queue",()=>{if(!saving)renderFolders()});
