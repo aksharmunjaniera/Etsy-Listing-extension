@@ -13,7 +13,7 @@ test("every category is accepted by the panel and the backend",()=>{
     assert.equal(productIssues({category:name}).some(i=>i.field==="category"),false);
     if(name!=="Other")assert.ok(server.includes('"'+name+'"'),name);
   }
-  assert.equal(standardDescription("Chain Details:\n- Length: 18 in","Chains"),"Chain Details\n• Length: 18 in");
+  assert.equal(standardDescription("Chain Details:\n- Length: 18 in","Chains"),"Chain details\n• Length: 18 in");
 });
 test("related categories do not conflict",()=>{
   const check=(category,name)=>categoryConflict({category,name,sku:"A",images:[]})?1:0;
@@ -39,8 +39,8 @@ test("a confirmed category stays confirmed until the words or the category chang
   assert.ok(categoryConflict({...confirmed,category:"Earrings"}));
 });
 test("sets and anklets have their own heading and Etsy match",()=>{
-  assert.equal(standardDescription("Text. Set Details:\n- Pieces: 2","Sets"),"Text.\n\nSet Details\n• Pieces: 2");
-  assert.equal(standardDescription("Anklet details\n- Length: 9 in","Anklets"),"Anklet Details\n• Length: 9 in");
+  assert.equal(standardDescription("Text. Set Details:\n- Pieces: 2","Sets"),"Text.\n\nSet details\n• Pieces: 2");
+  assert.equal(standardDescription("Anklet details\n- Length: 9 in","Anklets"),"Anklet details\n• Length: 9 in");
   const leaves=[["1","Jewelry / Jewelry Sets"],["2","Jewelry / Body Jewelry / Anklets"],["3","Craft / Sets"]];
   assert.equal(suggestMatch("Sets",leaves).taxonomy_id,"1");
   assert.equal(suggestMatch("Anklets",leaves).taxonomy_id,"2");

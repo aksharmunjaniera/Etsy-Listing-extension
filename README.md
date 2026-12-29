@@ -27,11 +27,24 @@ Templates and **Duplicate** keep category, facts, prices and settings. They neve
 
 ### The description
 
-Every description has the same three parts: an introduction, the product details in a fixed order, and the shipping lines. The heading names the category, such as "Bracelet Details". All 17 fields are always there. Only the measurement and closure fields change their name, for example "Ring size" and "Band width" for rings or "Size" and "Backing" for earrings, and "Total diamond weight" reads "Total gemstone weight" for other stones.
+Every description has the same three parts: an introduction, the product details in a fixed order, and the shipping text. The heading names the category, such as "Bracelet details". All 17 fields are always there. Only the measurement and closure fields change their name, for example "Ring size" and "Band width" for rings or "Size" and "Backing" for earrings, and "Total diamond weight" reads "Total gemstone weight" for other stones.
 
-- Values come from your specifications, the variations and, for the look of the piece, the photos. A number, metal, stone, closure or personalization that your facts do not contain is left out.
-- A field without a verified value says "Please message us for details". A piece without any stone in its facts says "Not applicable" in the stone fields. The notes in Review name these fields, so you can add the facts before you create the draft.
-- The shipping lines can be changed in Settings. An empty field uses the standard lines.
+The program writes the shop standards itself, so they read the same in every listing:
+
+| Field | Standard | When it differs |
+|---|---|---|
+| Gemstone | Lab grown diamond, IGI certified | Other stones, another laboratory, "natural" or "no certificate" in your facts |
+| Color / clarity | E-F / VS-VVS | Your facts state a grade outside this range |
+| Material, Color | Solid 9K, 14K & 18K Gold in white, yellow or rose gold | Variations or your facts name the metals. Plated pieces are never called solid |
+| Length (bracelets) | 6", 6.5", 7", 7.5" (custom on request) | Variations or your facts name the lengths |
+| Closure (bracelets) | Box clasp with safety latch | Your facts name another closure |
+| Adjustability, Personalization, Included items, Care instructions | Fixed sentences, adapted to the category | A line with the same label in your facts |
+
+- Gemini writes the introduction and the open fields, such as design, style, role, stone shape and setting. A number, metal, stone or closure that your facts do not contain is left out.
+- The number of diamonds comes from your facts, for example "Number of stones: 58".
+- A field without a verified value says "Please message us for details". A piece without any stone in its facts says "Not applicable" in the stone fields.
+- The notes in Review name missing fields, facts that differ from the standards, and choices the description offers although the listing has no variations for them. Read them before you create the draft.
+- The shipping text can be changed in Settings. An empty field uses the standard text.
 - Descriptions of products you already saved stay as they are until you click **New description**.
 
 ### The product details image
